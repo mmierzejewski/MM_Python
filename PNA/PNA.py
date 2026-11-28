@@ -8,17 +8,19 @@ performance timing and detailed statistics. Includes a segmented sieve
 for very large ranges.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from itertools import compress
+from pathlib import Path
 from typing import Optional
-import sys
 import math
-import logging
+import sys
+import time
 
 
 def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
     """
     Generates prime numbers using a segmented sieve for very large limits.
-    Uses significantly less memory than the standard sieve.
+    Uses significantly less auxiliary sieve memory than the standard sieve.
 
     Args:
         limit: Upper bound for prime generation (inclusive)
@@ -29,22 +31,25 @@ def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
 
     Complexity:
         Time: O(n log log n)
-        Memory: O(√n) instead of O(n)
+        Auxiliary sieve memory: O(√n) instead of O(n); output list is O(π(n))
     """
     if limit < 2:
         return []
 
-    sqrt_limit = int(math.sqrt(limit))
+    sqrt_limit = math.isqrt(limit)
 
     # Step 1: Find small primes up to √limit using the standard sieve
     if verbose:
         print(f"Phase 1/2: Finding base primes up to {sqrt_limit:,}...")
 
-    result = generate_primes(sqrt_limit, verbose=False)
+    base_primes = generate_primes(sqrt_limit, verbose=False)
+    result = list(base_primes)
 
     # Step 2: Process segments
     segment_size = max(sqrt_limit, 1_000_000)  # At least 1M for performance
     low = sqrt_limit + 1
+    if low > limit:
+        return result
 
     total_segments = math.ceil((limit - sqrt_limit) / segment_size)
 
@@ -55,24 +60,21 @@ def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
     while low <= limit:
         high = min(low + segment_size - 1, limit)
         segment_num += 1
+        seg_len = high - low + 1
 
-        # Create the segment sieve
-        segment = [True] * (high - low + 1)
+        # Create the segment sieve (1 byte per number)
+        segment = bytearray(b"\x01") * seg_len
 
         # Mark multiples of the base primes within this segment
-        for prime in result:
-            if prime > sqrt_limit:
-                break
+        for prime in base_primes:
             # Find the first multiple of the prime within [low, high]
             start = max(prime * prime, ((low + prime - 1) // prime) * prime)
-
-            for j in range(start, high + 1, prime):
-                segment[j - low] = False
+            if start <= high:
+                count = (high - start) // prime + 1
+                segment[start - low : seg_len : prime] = bytes(count)
 
         # Collect primes from this segment
-        for i in range(len(segment)):
-            if segment[i]:
-                result.append(low + i)
+        result.extend(compress(range(low, high + 1), segment))
 
         if verbose:
             progress = (segment_num / total_segments) * 100
@@ -108,24 +110,25 @@ def generate_primes(limit: int, verbose: bool = False) -> list[int]:
         return []
 
     try:
-        # Initialize the sieve
-        is_prime = [True] * (limit + 1)
-        is_prime[0] = is_prime[1] = False
+        # Initialize the sieve (1 byte per number)
+        is_prime_sieve = bytearray(b"\x01") * (limit + 1)
+        is_prime_sieve[0] = 0
+        is_prime_sieve[1] = 0
     except MemoryError:
-        estimated_mb = (limit + 1) / 1024 / 1024
+        estimated_mb = (limit + 1) / (1024 * 1024)
         raise MemoryError(
             f"Not enough memory to create sieve for {limit:,}. "
-            f"Estimated memory needed: ~{estimated_mb:.1f} MB"
+            f"Estimated sieve memory needed: ~{estimated_mb:.1f} MB"
         )
 
     sqrt_limit = math.isqrt(limit)
 
-    # Sieve of Eratosthenes
+    # Sieve of Eratosthenes using slice assignment for speed
     for i in range(2, sqrt_limit + 1):
-        if is_prime[i]:
-            # Mark multiples of i as composite
-            for j in range(i * i, limit + 1, i):
-                is_prime[j] = False
+        if is_prime_sieve[i]:
+            start = i * i
+            count = (limit - start) // i + 1
+            is_prime_sieve[start : limit + 1 : i] = bytes(count)
 
             if verbose and i % 1000 == 0:
                 progress = (i / sqrt_limit) * 100
@@ -135,7 +138,7 @@ def generate_primes(limit: int, verbose: bool = False) -> list[int]:
         print(" " * 50, end='\r', flush=True)  # Clear the progress line
 
     # Extract the primes
-    return [num for num, prime in enumerate(is_prime) if prime]
+    return list(compress(range(limit + 1), is_prime_sieve))
 
 
 def get_divisors(n: int, exclude_trivial: bool = False) -> list[int]:
@@ -154,26 +157,25 @@ def get_divisors(n: int, exclude_trivial: bool = False) -> list[int]:
     """
     if n < 1:
         return []
-    
+
     divisors = []
-    sqrt_n = int(math.sqrt(n))
-    
+    sqrt_n = math.isqrt(n)
+
     for i in range(1, sqrt_n + 1):
         if n % i == 0:
             divisors.append(i)
             if i != n // i:  # Avoid duplicates for perfect squares
                 divisors.append(n // i)
-    
-    divisors = sorted(divisors)
-    
+
+    divisors.sort()
+
     if exclude_trivial:
         # Remove 1 and the number n itself
         if len(divisors) > 2:
             return divisors[1:-1]
-        else:
-            # For prime numbers (only 1 and n), return an empty list
-            return []
-    
+        # For prime numbers (only 1 and n) or 1, return an empty list
+        return []
+
     return divisors
 
 
@@ -196,13 +198,13 @@ def is_prime(n: int) -> bool:
         return True
     if n % 2 == 0:
         return False
-    
-    # Check odd divisors up to √n
-    sqrt_n = int(math.sqrt(n))
+
+    # Check odd divisors up to √n using exact integer sqrt
+    sqrt_n = math.isqrt(n)
     for i in range(3, sqrt_n + 1, 2):
         if n % i == 0:
             return False
-    
+
     return True
 
 
@@ -218,8 +220,8 @@ def first_n_primes(n: int, verbose: bool = False) -> list[int]:
         A list of the first n prime numbers
 
     Complexity:
-        Uses the n * ln(n) approximation for the upper bound and generates primes
-        using the standard sieve.
+        Uses the n * (ln(n) + ln(ln(n))) approximation for the upper bound and generates
+        primes using the standard or segmented sieve.
     """
     if n <= 0:
         return []
@@ -237,15 +239,18 @@ def first_n_primes(n: int, verbose: bool = False) -> list[int]:
         limit = int(n * (math.log(n) + math.log(math.log(n))) * 1.3)
 
     if verbose:
-        print(f"Estimated limit for the first {n} primes: {limit:,}")
+        print(f"Estimated limit for the first {n:,} primes: {limit:,}")
 
-    primes = []
+    primes: list[int] = []
     while len(primes) < n:
         if verbose:
             print(f"Generating primes up to {limit:,}...", end='\r', flush=True)
-        
-        primes = generate_primes(limit, verbose=False)
-        
+
+        if limit > 1_000_000_000:
+            primes = generate_primes_segmented(limit, verbose=False)
+        else:
+            primes = generate_primes(limit, verbose=False)
+
         if len(primes) < n:
             # Increase the limit if not enough primes were found
             limit = int(limit * 1.5)
@@ -258,23 +263,29 @@ def first_n_primes(n: int, verbose: bool = False) -> list[int]:
     return primes[:n]
 
 
-def format_duration(duration) -> str:
-    """Formats a duration in a human-readable format."""
-    total_seconds = duration.total_seconds()
+def format_duration(duration: float | timedelta) -> str:
+    """Formats a duration (seconds or timedelta) in a human-readable format."""
+    total_seconds = (
+        duration.total_seconds() if isinstance(duration, timedelta) else float(duration)
+    )
 
     if total_seconds < 0.001:
         return f"{total_seconds * 1_000_000:.2f} μs"
-    elif total_seconds < 1:
+    if total_seconds < 1:
         return f"{total_seconds * 1000:.2f} ms"
-    elif total_seconds < 60:
+    if total_seconds < 60:
         return f"{total_seconds:.3f} s"
-    else:
-        minutes = int(total_seconds // 60)
-        seconds = total_seconds % 60
-        return f"{minutes}m {seconds:.2f}s"
+
+    minutes = int(total_seconds // 60)
+    seconds = total_seconds % 60
+    return f"{minutes}m {seconds:.2f}s"
 
 
-def display_timing(label: str, start: datetime, end: datetime) -> None:
+def display_timing(
+    label: str,
+    start: float | datetime,
+    end: float | datetime,
+) -> None:
     """Displays timing information for a process."""
     duration = end - start
     formatted_duration = format_duration(duration)
@@ -350,30 +361,33 @@ def get_valid_limit() -> Optional[tuple[int, bool]]:
             print("❌ The range must be at least 2.")
             return None
 
-        # Memory estimate: ~1 byte per number
-        estimated_mb = limit / 1024 / 1024
+        # Sieve uses bytearray (~1 byte per number); output list adds memory per prime
+        estimated_mb = (limit + 1) / (1024 * 1024)
 
         if limit > 1_000_000_000:
             print(f"⚠️  VERY LARGE range ({limit:,})!")
-            sqrt_limit = int(math.sqrt(limit))
-            segmented_mb = sqrt_limit / 1024 / 1024
-            print(f"   Standard sieve: ~{estimated_mb:.0f} MB (~{estimated_mb/1024:.1f} GB)")
-            print(f"   Segmented sieve: ~{segmented_mb:.0f} MB (recommended!)")
-            print(f"\n   💡 The segmented sieve uses significantly less memory for large ranges")
+            segment_size = max(math.isqrt(limit), 1_000_000)
+            segmented_mb = segment_size / (1024 * 1024)
+            print(f"   Standard sieve buffer:  ~{estimated_mb:.0f} MB (~{estimated_mb / 1024:.2f} GB)")
+            print(f"   Segmented sieve buffer: ~{segmented_mb:.1f} MB (recommended; output list uses extra RAM)")
+            print("\n   💡 The segmented sieve uses significantly less sieve buffer memory")
             confirm = input("   Use the segmented sieve? (Y/N) [Y]: ").strip().upper() or "Y"
-            if confirm != "Y":
-                print("Operation cancelled.")
-                return None
-            return (limit, True)  # Return the tuple: (limit, use_segmented)
+            if confirm == "Y":
+                return (limit, True)
+            fallback = input("   Continue with standard sieve instead? (Y/N) [N]: ").strip().upper() or "N"
+            if fallback == "Y":
+                return (limit, False)
+            print("Operation cancelled.")
+            return None
         elif limit > 10_000_000:
             print(f"⚠️  Large range ({limit:,}) may require significant time and memory!")
-            print(f"   Estimated memory: ~{estimated_mb:.0f} MB")
+            print(f"   Estimated sieve buffer: ~{estimated_mb:.0f} MB (output list uses extra RAM)")
             confirm = input("   Continue? (Y/N) [N]: ").strip().upper() or "N"
             if confirm != "Y":
                 print("Operation cancelled.")
                 return None
 
-        return (limit, False)  # Return the tuple: (limit, use_segmented)
+        return (limit, False)
 
     except ValueError:
         print("❌ Invalid input! Please enter a valid positive integer.")
@@ -384,12 +398,14 @@ def save_primes_to_file(primes: list[int], limit: int, filename: Optional[str] =
     """Saves the prime numbers to a text file."""
     if filename is None:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        # Save in the directory where the script is located (PNA/)
-        script_dir = sys.path[0] if sys.path[0] else '.'
-        filename = f"{script_dir}/primes_up_to_{limit}_{timestamp}.txt"
+        # Save in the directory where the script is located
+        script_dir = Path(__file__).resolve().parent
+        file_path = script_dir / f"primes_up_to_{limit}_{timestamp}.txt"
+    else:
+        file_path = Path(filename)
 
     try:
-        with open(filename, 'w', encoding='utf-8') as f:
+        with open(file_path, 'w', encoding='utf-8') as f:
             f.write(f"Primes up to {limit:,}\n")
             f.write(f"Number found: {len(primes):,}\n")
             f.write(f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -397,11 +413,11 @@ def save_primes_to_file(primes: list[int], limit: int, filename: Optional[str] =
 
             # Write the primes, 10 per line
             for i in range(0, len(primes), 10):
-                line = ', '.join(map(str, primes[i:i+10]))
+                line = ', '.join(map(str, primes[i:i + 10]))
                 f.write(line + '\n')
 
-        print(f"✅ Primes saved to: {filename}")
-    except IOError as e:
+        print(f"✅ Primes saved to: {file_path}")
+    except OSError as e:
         print(f"❌ Error while writing the file: {e}")
 
 
@@ -422,7 +438,7 @@ def analyze_primes(primes: list[int], limit: Optional[int] = None, first_n: Opti
     print(f"\n{'='*60}")
     print("📊 PRIME NUMBER STATISTICS")
     print(f"{'='*60}")
-    
+
     if first_n is not None:
         print(f"Mode:                First {first_n:,} primes")
         print(f"Found:               {prime_count:,}")
@@ -432,7 +448,7 @@ def analyze_primes(primes: list[int], limit: Optional[int] = None, first_n: Opti
         if limit:
             density = (prime_count / limit) * 100
             print(f"Density:             {density:.4f}%")
-    
+
     print(f"Smallest:            {primes[0]:,}")
     print(f"Largest:             {primes[-1]:,}")
 
@@ -456,6 +472,41 @@ def analyze_primes(primes: list[int], limit: Optional[int] = None, first_n: Opti
             save_primes_to_file(primes, limit)
 
 
+def _display_proper_divisors(n: int) -> None:
+    """Finds and displays proper divisors for a composite integer n >= 2."""
+    if n < 2:
+        print("\n📋 No proper divisors (numbers less than 2 have no proper divisors)")
+        return
+
+    if n > 10**12:
+        confirm = (
+            input(
+                f"⚠️  Finding all divisors of {n:,} (O(√n)) may take a while. Continue? (Y/N) [N]: "
+            )
+            .strip()
+            .upper()
+            or "N"
+        )
+        if confirm != "Y":
+            print("📋 Divisor search skipped.")
+            return
+
+    divisors = get_divisors(n, exclude_trivial=True)
+    if divisors:
+        print(f"\n📋 Divisors of {n:,} (excluding 1 and {n:,}):")
+        if len(divisors) <= 20:
+            print(f"   {', '.join(map(str, divisors))}")
+        else:
+            first_10 = ', '.join(map(str, divisors[:10]))
+            last_10 = ', '.join(map(str, divisors[-10:]))
+            print(f"   First 10: {first_10}")
+            print("   ...")
+            print(f"   Last 10: {last_10}")
+        print(f"   Number of proper divisors: {len(divisors)}")
+    else:
+        print("\n📋 No proper divisors")
+
+
 def main() -> int:
     """
     Main function that runs the prime number generator.
@@ -470,139 +521,125 @@ def main() -> int:
 
     # Main program loop
     while True:
-        # Get the mode choice
-        choice = get_user_choice()
+        try:
+            choice = get_user_choice()
+        except (KeyboardInterrupt, EOFError):
+            print("\n\n👋 Goodbye!")
+            return 0
+
         if choice is None:
             continue  # Invalid choice, show the menu again
-        
-        # Exit option
+
         if choice == '4':
             print("\n👋 Goodbye!")
             return 0
 
-        print()  # Add a blank line
+        print()
 
-        if choice == '1':
-            # Mode: primes up to a limit
-            result = get_valid_limit()
-            if result is None:
-                print()  # Add a blank line before returning to the menu
-                continue
+        try:
+            if choice == '1':
+                # Mode: primes up to a limit
+                result = get_valid_limit()
+                if result is None:
+                    print()
+                    continue
 
-            # Unpack the result - can be (limit, use_segmented) or just a limit
-            if isinstance(result, tuple):
                 limit, use_segmented = result
-            else:
-                limit, use_segmented = result, False
 
-            print(f"\n🔍 Searching for primes up to {limit:,}...")
-            if use_segmented:
-                print("   Using segmented sieve (memory optimization)")
-
-            # Generate primes while timing the operation
-            start_time = datetime.now()
-            verbose = limit > 1_000_000
-
-            try:
+                print(f"\n🔍 Searching for primes up to {limit:,}...")
                 if use_segmented:
-                    primes = generate_primes_segmented(limit, verbose=verbose)
-                else:
-                    primes = generate_primes(limit, verbose=verbose)
-            except MemoryError as e:
-                print(f"\n❌ Memory error: {e}")
-                print("\n💡 Suggestions:")
-                print("   • Try a smaller range")
-                print("   • Use the segmented sieve option for large ranges")
-                print("   • Close other applications to free up memory")
-                print()  # Add a blank line before returning to the menu
-                continue
+                    print("   Using segmented sieve (memory optimization)")
 
-            end_time = datetime.now()
+                start_time = time.perf_counter()
+                verbose = limit > 1_000_000
 
-            # Display the results
-            display_timing("Generation time", start_time, end_time)
-            analyze_primes(primes, limit=limit)
-            print()  # Add a blank line before returning to the menu
+                try:
+                    if use_segmented:
+                        primes = generate_primes_segmented(limit, verbose=verbose)
+                    else:
+                        primes = generate_primes(limit, verbose=verbose)
+                except MemoryError as e:
+                    print(f"\n❌ Memory error: {e}")
+                    print("\n💡 Suggestions:")
+                    print("   • Try a smaller range")
+                    print("   • Use the segmented sieve option for large ranges")
+                    print("   • Close other applications to free up memory")
+                    print()
+                    continue
 
-        elif choice == '2':
-            # Mode: first n primes
-            n = get_first_n_count()
-            if n is None:
-                print()  # Add a blank line before returning to the menu
-                continue
+                end_time = time.perf_counter()
 
-            print(f"\n🔍 Searching for the first {n:,} primes...")
+                display_timing("Generation time", start_time, end_time)
+                analyze_primes(primes, limit=limit)
+                print()
 
-            # Generate the first n primes while timing the operation
-            start_time = datetime.now()
-            verbose = n > 10_000
+            elif choice == '2':
+                # Mode: first n primes
+                n = get_first_n_count()
+                if n is None:
+                    print()
+                    continue
 
-            try:
-                primes = first_n_primes(n, verbose=verbose)
-            except MemoryError as e:
-                print(f"\n❌ Memory error: {e}")
-                print("\n💡 Suggestion: Try a smaller value of n")
-                print()  # Add a blank line before returning to the menu
-                continue
+                print(f"\n🔍 Searching for the first {n:,} primes...")
 
-            end_time = datetime.now()
+                start_time = time.perf_counter()
+                verbose = n > 10_000
 
-            # Display the results
-            display_timing("Generation time", start_time, end_time)
-            analyze_primes(primes, first_n=n)
-            print()  # Add a blank line before returning to the menu
+                try:
+                    primes = first_n_primes(n, verbose=verbose)
+                except MemoryError as e:
+                    print(f"\n❌ Memory error: {e}")
+                    print("\n💡 Suggestion: Try a smaller value of n")
+                    print()
+                    continue
 
-        else:
-            # Mode: check whether a number is prime
-            try:
-                n_str = input("Enter the number to check: ").strip()
-                n = int(n_str)
+                end_time = time.perf_counter()
+
+                display_timing("Generation time", start_time, end_time)
+                analyze_primes(primes, first_n=n)
+                print()
+
+            else:
+                # Mode: check whether a number is prime
+                try:
+                    n_str = input("Enter the number to check: ").strip()
+                    n = int(n_str)
+                except ValueError:
+                    print("❌ Invalid input! Please enter a valid integer.")
+                    print()
+                    continue
 
                 print(f"\n🔍 Checking whether {n:,} is a prime number...")
 
-                start_time = datetime.now()
-                result = is_prime(n)
-                end_time = datetime.now()
+                start_time = time.perf_counter()
+                prime_flag = is_prime(n)
+                end_time = time.perf_counter()
 
                 print(f"\n{'='*60}")
-                if result:
+                if prime_flag:
                     print(f"✅ {n:,} IS a prime number")
                 else:
                     print(f"❌ {n:,} is NOT a prime number")
-                    
-                    # Find and display the divisors (excluding 1 and the number itself)
-                    divisors = get_divisors(n, exclude_trivial=True)
-                    if divisors:
-                        print(f"\n📋 Divisors of {n:,} (excluding 1 and {n:,}):")
-                        
-                        # Display the divisors in a readable format
-                        if len(divisors) <= 20:
-                            print(f"   {', '.join(map(str, divisors))}")
-                        else:
-                            # For a large number of divisors, show the first and last
-                            first_10 = ', '.join(map(str, divisors[:10]))
-                            last_10 = ', '.join(map(str, divisors[-10:]))
-                            print(f"   First 10: {first_10}")
-                            print(f"   ...")
-                            print(f"   Last 10: {last_10}")
-                        
-                        print(f"   Number of proper divisors: {len(divisors)}")
-                    else:
-                        print(f"\n📋 No proper divisors (prime number or error)")
+                    _display_proper_divisors(n)
                 print(f"{'='*60}")
 
                 display_timing("Check time", start_time, end_time)
-                print()  # Add a blank line before returning to the menu
+                print()
 
-            except ValueError:
-                print("❌ Invalid input! Please enter a valid integer.")
-                print()  # Add a blank line before returning to the menu
-                continue
+        except KeyboardInterrupt:
+            print("\n\n🛑 Operation interrupted by user. Returning to menu...\n")
+            continue
+        except EOFError:
+            print("\n\n👋 Goodbye!")
+            return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except (KeyboardInterrupt, EOFError):
+        print("\n\n👋 Goodbye!")
+        sys.exit(0)
     except Exception as e:
         print(f"\n❌ Unexpected error: {e}")
         sys.exit(1)
