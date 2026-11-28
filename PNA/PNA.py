@@ -514,10 +514,11 @@ def main() -> int:
     Returns:
         0 on success, 1 on error
     """
-    print("╔" + "═" * 58 + "╗")
-    print("║" + " " * 18 + "PRIME NUMBER GENERATOR" + " " * 18 + "║")
-    print("║" + " " * 17 + "(Sieve of Eratosthenes)" + " " * 17 + "║")
-    print("╚" + "═" * 58 + "╝\n")
+    banner_width = 58
+    print("╔" + "═" * banner_width + "╗")
+    print(f"║{'PRIME NUMBER GENERATOR':^{banner_width}}║")
+    print(f"║{'(Sieve of Eratosthenes)':^{banner_width}}║")
+    print("╚" + "═" * banner_width + "╝\n")
 
     # Main program loop
     while True:
