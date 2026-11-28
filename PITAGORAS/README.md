@@ -119,8 +119,8 @@ python Pitagoras.py
 
 ```text
 ╔════════════════════════════════════════════════════════════════════════════════════════╗
-║                PYTHAGOREAN TRIPLE GENERATOR                                           ║
-║                         (Primitive only)                                             ║
+║                              PYTHAGOREAN TRIPLE GENERATOR                              ║
+║                                    (Primitive only)                                    ║
 ╚════════════════════════════════════════════════════════════════════════════════════════╝
 
 Choose an option:
@@ -138,20 +138,18 @@ Enter the number of Pythagorean triples to generate (1-1000): 10
 
 ```text
 ==========================================================================================
-
-# a     b     c     Perimeter  Area L. Primes
-
+#        a     b     c Perimeter         Area Primes  
 ==========================================================================================
-1        3     4     5        12           6.0 [3, 5]                         
-2        5    12    13        30          30.0 [5, 13]                        
-3        8    15    17        40          60.0 [17]                           
-4        7    24    25        56          84.0 [7]                            
-5       20    21    29        70         210.0 [29]                           
-6        9    40    41        90         180.0 [41]                           
-7       12    35    37        84         210.0 [37]                           
-8       11    60    61       132         330.0 [11, 61]                       
-9       13    84    85       182         546.0 [13, 85]                       
-10      28    45    53       126         630.0 [53]                           
+1        3     4     5        12            6 [3, 5]  
+2        5    12    13        30           30 [5, 13] 
+3        8    15    17        40           60 [17]    
+4        7    24    25        56           84 [7]     
+5       20    21    29        70          210 [29]    
+6       12    35    37        84          210 [37]    
+7        9    40    41        90          180 [41]    
+8       28    45    53       126          630 [53]    
+9       11    60    61       132          330 [11, 61]
+10      16    63    65       144          504 -       
 ==========================================================================================
 ```
 
@@ -174,26 +172,26 @@ STATISTICS:
 ==========================================================================================
 Total primitive triples:           10
 Triples containing prime numbers:  9 (90.0%)
-Primes up to 85:                   23
+Primes up to 65:                   18
 
 Perimeter:
   Smallest:                        12
-  Largest:                         182
-  Average:                         88.2
+  Largest:                         144
+  Average:                         78.4
 
 Area:
-  Smallest:                        6.0
-  Largest:                         546.0
-  Average:                         228.6
+  Smallest:                        6
+  Largest:                         630
+  Average:                         224.4
 ==========================================================================================
 
-⏱️  Generation time: 0.001s
-   Average per triple: 0.000100s
+⏱️  Generation time: 0.000s
+   Average per triple: 0.000004s
 
 💡 Sample verification (first 3 triples):
-   1. 3² + 4² = 9 + 16 = 25 = 25 = 5²  ✓
-   2. 5² + 12² = 25 + 144 = 169 = 169 = 13²  ✓
-   3. 8² + 15² = 64 + 225 = 289 = 289 = 17²  ✓
+   1. 3² + 4² = 9 + 16 = 25 = 5²  ✓
+   2. 5² + 12² = 25 + 144 = 169 = 13²  ✓
+   3. 8² + 15² = 64 + 225 = 289 = 17²  ✓
 ```
 
 ## 📊 Usage Examples
@@ -240,16 +238,19 @@ python Pitagoras.py
 ### 1. PythagoreanTriple Class
 
 ```python
+@dataclass(frozen=True)
 class PythagoreanTriple:
-    def __init__(self, a: int, b: int, c: int)
+    a: int
+    b: int
+    c: int
 
     @property
-    def perimeter(self) -> int
+    def perimeter(self) -> int:
         """Calculates the perimeter: a + b + c"""
 
     @property
-    def area(self) -> float
-        """Calculates the area: (a × b) / 2"""
+    def area(self) -> int:
+        """Calculates the exact integer area: (a × b) // 2"""
 ```
 
 ### 2. Triple Generation
@@ -329,8 +330,9 @@ Number of triples    Time         Memory
 ### Optimizations
 
 - ⚡ Euclid's formula instead of brute force
-- 🔍 Set for O(1) prime number lookup
-- 📊 Sorting only once at the end
+- 🧮 Bounded max-heap with perimeter cutoff (`2m(m + 1)`) so the `k` smallest-perimeter triples are found without missing pairs from larger `m`
+- 🔢 Compact `bytearray` Sieve of Eratosthenes with slice assignment + `Set` for O(1) prime lookup
+- 📊 Exact integer area calculation (`(a * b) // 2`) avoiding floating-point precision loss
 - 💾 Minimal memory usage
 
 ## ❓ FAQ
@@ -387,19 +389,19 @@ c = m² + n²
 
 where m > n > 0, GCD(m,n) = 1, and m-n is odd.
 
-### First Pythagorean Triples
+### First Pythagorean Triples (by Perimeter)
 
 ```text
-(3, 4, 5)       - Smallest
-(5, 12, 13)
-(8, 15, 17)
-(7, 24, 25)
-(20, 21, 29)
-(9, 40, 41)
-(12, 35, 37)
-(11, 60, 61)
-(13, 84, 85)
-(28, 45, 53)
+(3, 4, 5)       - Smallest (Perimeter: 12)
+(5, 12, 13)     - Perimeter: 30
+(8, 15, 17)     - Perimeter: 40
+(7, 24, 25)     - Perimeter: 56
+(20, 21, 29)    - Perimeter: 70
+(12, 35, 37)    - Perimeter: 84
+(9, 40, 41)     - Perimeter: 90
+(28, 45, 53)    - Perimeter: 126
+(11, 60, 61)    - Perimeter: 132
+(16, 63, 65)    - Perimeter: 144
 ```
 
 ## 📖 Bibliography
