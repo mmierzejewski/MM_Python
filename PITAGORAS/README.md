@@ -185,7 +185,7 @@ Area:
   Average:                         224.4
 ==========================================================================================
 
-⏱️  Generation time: 0.000s
+⏱️  Computation time: 0.000s
    Average per triple: 0.000004s
 
 💡 Sample verification (first 3 triples):
@@ -220,16 +220,16 @@ python Pitagoras.py
 
 ```
 
-### Example 3: Large Sets (500 triples)
+### Example 3: Large Sets (> 1,000 triples)
 
 ```bash
 python Pitagoras.py
 
-# Input: 500
+# Input: 2000
 
-# System warns: "⚠️  A large number (500) may take some time!"
+# System warns: "⚠️  A large number (2,000) may take some time!"
 
-# Confirm: Y (Yes) or N (No)
+# Confirm: Y/YES or N/NO
 
 ```
 
@@ -256,12 +256,13 @@ class PythagoreanTriple:
 ### 2. Triple Generation
 
 ```python
-def generate_primitive_triples(count: int) -> List[PythagoreanTriple]
+def generate_primitive_triples(
+    count: int, max_m: int = 10000
+) -> List[PythagoreanTriple]:
     """
-    Generates a specified number of primitive Pythagorean triples
-    using Euclid's formula.
+    Generates up to `count` primitive Pythagorean triples using Euclid's formula.
 
-    Returns: A list sorted by perimeter (ascending)
+    Returns: A list sorted by (perimeter, a, b) (ascending)
     """
 ```
 
@@ -329,11 +330,11 @@ Number of triples    Time         Memory
 
 ### Optimizations
 
-- ⚡ Euclid's formula instead of brute force
+- ⚡ Euclid's formula with opposite-parity stepping (`range(start_n, m, 2)`) instead of brute force
 - 🧮 Bounded max-heap with perimeter cutoff (`2m(m + 1)`) so the `k` smallest-perimeter triples are found without missing pairs from larger `m`
 - 🔢 Compact `bytearray` Sieve of Eratosthenes with slice assignment + `Set` for O(1) prime lookup
 - 📊 Exact integer area calculation (`(a * b) // 2`) avoiding floating-point precision loss
-- 💾 Minimal memory usage
+- 💾 Single-pass statistics aggregation and minimal memory usage
 
 ## ❓ FAQ
 
@@ -347,7 +348,7 @@ Number of triples    Time         Memory
 
 ### Q: Can I generate more than 1000 triples?
 
-**A:** Yes, but the program will warn about potentially long computation time. You can confirm to continue.
+**A:** Yes, up to 100,000 triples per run. Above 1,000, the program will warn about potentially long computation time and ask for confirmation.
 
 ### Q: What is GCD (Greatest Common Divisor)?
 
@@ -361,10 +362,10 @@ Number of triples    Time         Memory
 
 The program handles:
 
-- ❌ Invalid input (non-numbers)
-- ❌ Numbers < 1
-- ⚠️ Warnings for large values (> 1000)
-- 🛑 Ctrl+C (interruption by the user)
+- ❌ Invalid input (non-numbers and invalid Y/N confirmations)
+- ❌ Numbers < 1 or above the 100,000 safety limit
+- ⚠️ Warnings for large values (> 1,000)
+- 🛑 Ctrl+C (interruption by the user) and EOF (clean exit on piped input)
 - 🚨 Unexpected errors with messages
 
 ## 📚 Mathematical Theory
