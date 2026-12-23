@@ -8,51 +8,52 @@ performance timing and detailed statistics. Includes a segmented sieve
 for very large ranges.
 """
 
+from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import compress
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional, TextIO
 import math
 import sys
 import time
 
+# Miller-Rabin with these bases is proven correct for every n below
+# MR_DETERMINISTIC_LIMIT; above it the test is probabilistic (no known
+# counterexample).
+MR_BASES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
+MR_DETERMINISTIC_LIMIT = 3_317_044_064_679_887_385_961_981
 
-def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
+
+def iter_prime_segments(limit: int, verbose: bool = False) -> Iterator[list[int]]:
     """
-    Generates prime numbers using a segmented sieve for very large limits.
-    Uses significantly less auxiliary sieve memory than the standard sieve.
+    Yields all primes up to ``limit`` in ascending chunks using a segmented
+    sieve: first the base primes up to √limit, then the primes of each segment.
 
-    Args:
-        limit: Upper bound for prime generation (inclusive)
-        verbose: If True, displays progress
-
-    Returns:
-        A list of all prime numbers from 2 to limit
+    Only one segment is held in memory at a time, so callers that consume the
+    chunks (count them, write them to a file) never hold all primes at once.
 
     Complexity:
         Time: O(n log log n)
-        Auxiliary sieve memory: O(√n) instead of O(n); output list is O(π(n))
+        Memory: O(√n) for the base primes and one segment
     """
     if limit < 2:
-        return []
+        return
 
     sqrt_limit = math.isqrt(limit)
 
-    # Step 1: Find small primes up to √limit using the standard sieve
     if verbose:
         print(f"Phase 1/2: Finding base primes up to {sqrt_limit:,}...")
 
     base_primes = generate_primes(sqrt_limit, verbose=False)
-    result = list(base_primes)
+    yield list(base_primes)
 
-    # Step 2: Process segments
     segment_size = max(sqrt_limit, 1_000_000)  # At least 1M for performance
     low = sqrt_limit + 1
     if low > limit:
-        return result
+        return
 
     total_segments = math.ceil((limit - sqrt_limit) / segment_size)
-
     if verbose:
         print(f"Phase 2/2: Processing {total_segments} segments of size {segment_size:,}...")
 
@@ -73,8 +74,7 @@ def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
                 count = (high - start) // prime + 1
                 segment[start - low : seg_len : prime] = bytes(count)
 
-        # Collect primes from this segment
-        result.extend(compress(range(low, high + 1), segment))
+        yield list(compress(range(low, high + 1), segment))
 
         if verbose:
             progress = (segment_num / total_segments) * 100
@@ -85,7 +85,95 @@ def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
     if verbose:
         print(" " * 70, end='\r', flush=True)  # Clear the progress line
 
+
+def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]:
+    """
+    Generates prime numbers using a segmented sieve for very large limits.
+    Uses significantly less auxiliary sieve memory than the standard sieve,
+    but the returned list itself is O(π(n)); use iter_prime_segments() or
+    summarize_primes_segmented() to avoid holding all primes in memory.
+
+    Args:
+        limit: Upper bound for prime generation (inclusive)
+        verbose: If True, displays progress
+
+    Returns:
+        A list of all prime numbers from 2 to limit
+    """
+    result: list[int] = []
+    for chunk in iter_prime_segments(limit, verbose):
+        result.extend(chunk)
     return result
+
+
+@dataclass
+class PrimeSummary:
+    """Statistics collected from primes streamed in ascending order."""
+
+    count: int = 0
+    head: list[int] = field(default_factory=list)  # first 20 primes
+    tail: deque[int] = field(default_factory=lambda: deque(maxlen=10))  # last 10
+
+    def add(self, chunk: list[int]) -> None:
+        if len(self.head) < 20:
+            self.head.extend(chunk[: 20 - len(self.head)])
+        self.tail.extend(chunk[-10:])
+        self.count += len(chunk)
+
+    @classmethod
+    def from_list(cls, primes: list[int]) -> "PrimeSummary":
+        summary = cls()
+        summary.add(primes)
+        return summary
+
+
+class PrimeLineWriter:
+    """Writes primes 10 per line, buffering across chunk boundaries."""
+
+    def __init__(self, file: TextIO) -> None:
+        self.file = file
+        self.pending: list[int] = []
+
+    def write(self, primes: list[int]) -> None:
+        self.pending.extend(primes)
+        full = len(self.pending) - len(self.pending) % 10
+        for i in range(0, full, 10):
+            self.file.write(', '.join(map(str, self.pending[i:i + 10])) + '\n')
+        del self.pending[:full]
+
+    def close(self) -> None:
+        if self.pending:
+            self.file.write(', '.join(map(str, self.pending)) + '\n')
+            self.pending = []
+
+
+def summarize_primes_segmented(
+    limit: int,
+    verbose: bool = False,
+    file_path: Optional[Path] = None,
+) -> PrimeSummary:
+    """
+    Counts the primes up to ``limit`` (and optionally writes them to
+    ``file_path``) without keeping them all in memory.
+    """
+    summary = PrimeSummary()
+    if file_path is None:
+        for chunk in iter_prime_segments(limit, verbose):
+            summary.add(chunk)
+        return summary
+
+    with open(file_path, 'w', encoding='utf-8') as f:
+        f.write(f"Primes up to {limit:,}\n")
+        f.write(f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.write("=" * 60 + "\n\n")
+        writer = PrimeLineWriter(f)
+        for chunk in iter_prime_segments(limit, verbose):
+            summary.add(chunk)
+            writer.write(chunk)
+        writer.close()
+        f.write("\n" + "=" * 60 + "\n")
+        f.write(f"Number found: {summary.count:,}\n")
+    return summary
 
 
 def generate_primes(limit: int, verbose: bool = False) -> list[int]:
@@ -119,9 +207,10 @@ def generate_primes(limit: int, verbose: bool = False) -> list[int]:
         raise MemoryError(
             f"Not enough memory to create sieve for {limit:,}. "
             f"Estimated sieve memory needed: ~{estimated_mb:.1f} MB"
-        )
+        ) from None
 
     sqrt_limit = math.isqrt(limit)
+    progress_step = max(1, sqrt_limit // 100)
 
     # Sieve of Eratosthenes using slice assignment for speed
     for i in range(2, sqrt_limit + 1):
@@ -130,9 +219,10 @@ def generate_primes(limit: int, verbose: bool = False) -> list[int]:
             count = (limit - start) // i + 1
             is_prime_sieve[start : limit + 1 : i] = bytes(count)
 
-            if verbose and i % 1000 == 0:
-                progress = (i / sqrt_limit) * 100
-                print(f"Progress: {progress:.1f}% (checking {i:,})", end='\r', flush=True)
+        # Checked for every i, not only primes: a prime is never a multiple of the step.
+        if verbose and i % progress_step == 0:
+            progress = (i / sqrt_limit) * 100
+            print(f"Progress: {progress:.1f}% (checking {i:,})", end='\r', flush=True)
 
     if verbose:
         print(" " * 50, end='\r', flush=True)  # Clear the progress line
@@ -181,7 +271,11 @@ def get_divisors(n: int, exclude_trivial: bool = False) -> list[int]:
 
 def is_prime(n: int) -> bool:
     """
-    Checks whether the given number is prime.
+    Checks whether the given number is prime (Miller-Rabin).
+
+    Deterministic, i.e. always correct, for n < MR_DETERMINISTIC_LIMIT (~3.3·10²⁴);
+    above that a composite would have to fool all 12 bases, and no such number
+    is known.
 
     Args:
         n: The number to check
@@ -190,21 +284,29 @@ def is_prime(n: int) -> bool:
         True if the number is prime, False otherwise
 
     Complexity:
-        Time: O(√n)
+        Time: O(k · log³ n) for k = 12 bases
     """
     if n < 2:
         return False
-    if n == 2:
-        return True
-    if n % 2 == 0:
-        return False
+    for p in MR_BASES:
+        if n % p == 0:
+            return n == p
 
-    # Check odd divisors up to √n using exact integer sqrt
-    sqrt_n = math.isqrt(n)
-    for i in range(3, sqrt_n + 1, 2):
-        if n % i == 0:
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d //= 2
+        s += 1
+
+    for a in MR_BASES:
+        x = pow(a, d, n)
+        if x == 1 or x == n - 1:
+            continue
+        for _ in range(s - 1):
+            x = x * x % n
+            if x == n - 1:
+                break
+        else:
             return False
-
     return True
 
 
@@ -328,7 +430,7 @@ def get_first_n_count() -> Optional[int]:
 
         if n > 10_000_000:
             print(f"⚠️  VERY LARGE number ({n:,})!")
-            print(f"   This may take a long time...")
+            print("   This may take a long time...")
             confirm = input("   Continue? (Y/N) [N]: ").strip().upper() or "N"
             if confirm != "Y":
                 print("Operation cancelled.")
@@ -369,7 +471,7 @@ def get_valid_limit() -> Optional[tuple[int, bool]]:
             segment_size = max(math.isqrt(limit), 1_000_000)
             segmented_mb = segment_size / (1024 * 1024)
             print(f"   Standard sieve buffer:  ~{estimated_mb:.0f} MB (~{estimated_mb / 1024:.2f} GB)")
-            print(f"   Segmented sieve buffer: ~{segmented_mb:.1f} MB (recommended; output list uses extra RAM)")
+            print(f"   Segmented sieve buffer: ~{segmented_mb:.1f} MB (recommended; primes are streamed, not kept in RAM)")
             print("\n   💡 The segmented sieve uses significantly less sieve buffer memory")
             confirm = input("   Use the segmented sieve? (Y/N) [Y]: ").strip().upper() or "Y"
             if confirm == "Y":
@@ -394,15 +496,15 @@ def get_valid_limit() -> Optional[tuple[int, bool]]:
         return None
 
 
+def default_primes_path(limit: int) -> Path:
+    """Timestamped export path in the directory where the script is located."""
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return Path(__file__).resolve().parent / f"primes_up_to_{limit}_{timestamp}.txt"
+
+
 def save_primes_to_file(primes: list[int], limit: int, filename: Optional[str] = None) -> None:
     """Saves the prime numbers to a text file."""
-    if filename is None:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        # Save in the directory where the script is located
-        script_dir = Path(__file__).resolve().parent
-        file_path = script_dir / f"primes_up_to_{limit}_{timestamp}.txt"
-    else:
-        file_path = Path(filename)
+    file_path = default_primes_path(limit) if filename is None else Path(filename)
 
     try:
         with open(file_path, 'w', encoding='utf-8') as f:
@@ -411,29 +513,24 @@ def save_primes_to_file(primes: list[int], limit: int, filename: Optional[str] =
             f.write(f"Generated on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
             f.write("=" * 60 + "\n\n")
 
-            # Write the primes, 10 per line
-            for i in range(0, len(primes), 10):
-                line = ', '.join(map(str, primes[i:i + 10]))
-                f.write(line + '\n')
+            writer = PrimeLineWriter(f)
+            writer.write(primes)
+            writer.close()
 
         print(f"✅ Primes saved to: {file_path}")
     except OSError as e:
         print(f"❌ Error while writing the file: {e}")
 
 
-def analyze_primes(primes: list[int], limit: Optional[int] = None, first_n: Optional[int] = None) -> None:
-    """Displays a detailed analysis of the primes found.
-
-    Args:
-        primes: The list of primes
-        limit: The upper limit used for generation (for limit mode)
-        first_n: The number of first n primes (for first n mode)
-    """
-    if not primes:
+def display_summary(
+    summary: PrimeSummary,
+    limit: Optional[int] = None,
+    first_n: Optional[int] = None,
+) -> None:
+    """Displays statistics of the primes found."""
+    if not summary.count:
         print("\n📊 No primes found in this range.")
         return
-
-    prime_count = len(primes)
 
     print(f"\n{'='*60}")
     print("📊 PRIME NUMBER STATISTICS")
@@ -441,35 +538,44 @@ def analyze_primes(primes: list[int], limit: Optional[int] = None, first_n: Opti
 
     if first_n is not None:
         print(f"Mode:                First {first_n:,} primes")
-        print(f"Found:               {prime_count:,}")
+        print(f"Found:               {summary.count:,}")
     else:
         print(f"Range:               2 to {limit:,}")
-        print(f"Primes:              {prime_count:,}")
+        print(f"Primes:              {summary.count:,}")
         if limit:
-            density = (prime_count / limit) * 100
+            density = (summary.count / limit) * 100
             print(f"Density:             {density:.4f}%")
 
-    print(f"Smallest:            {primes[0]:,}")
-    print(f"Largest:             {primes[-1]:,}")
+    print(f"Smallest:            {summary.head[0]:,}")
+    print(f"Largest:             {summary.tail[-1]:,}")
 
-    # Show the first and last primes
-    if prime_count <= 20:
-        print(f"All numbers:         {', '.join(map(str, primes))}")
-    elif prime_count <= 100:
-        first_10 = ', '.join(map(str, primes[:10]))
-        last_10 = ', '.join(map(str, primes[-10:]))
-        print(f"First 10:            {first_10}")
-        print(f"Last 10:             {last_10}")
+    if summary.count <= 20:
+        print(f"All numbers:         {', '.join(map(str, summary.head))}")
+    else:
+        print(f"First 10:            {', '.join(map(str, summary.head[:10]))}")
+        print(f"Last 10:             {', '.join(map(str, summary.tail))}")
 
     print(f"{'='*60}\n")
 
-    # Ask the user whether to save after displaying the statistics
-    save_option = input("💾 Save the primes to a file? (Y/N) [N]: ").strip().upper() or "N"
-    if save_option == "Y":
-        if first_n is not None:
-            save_primes_to_file(primes, primes[-1], filename=None)
-        else:
-            save_primes_to_file(primes, limit)
+
+def ask_yes_no(prompt: str) -> bool:
+    return (input(prompt).strip().upper() or "N") == "Y"
+
+
+def analyze_primes(primes: list[int], limit: Optional[int] = None, first_n: Optional[int] = None) -> None:
+    """Displays a detailed analysis of the primes found and offers to save them.
+
+    Args:
+        primes: The list of primes
+        limit: The upper limit used for generation (for limit mode)
+        first_n: The number of first n primes (for first n mode)
+    """
+    display_summary(PrimeSummary.from_list(primes), limit=limit, first_n=first_n)
+    if not primes:
+        return
+
+    if ask_yes_no("💾 Save the primes to a file? (Y/N) [N]: "):
+        save_primes_to_file(primes, primes[-1] if first_n is not None else limit)
 
 
 def _display_proper_divisors(n: int) -> None:
@@ -551,14 +657,34 @@ def main() -> int:
                 if use_segmented:
                     print("   Using segmented sieve (memory optimization)")
 
-                start_time = time.perf_counter()
                 verbose = limit > 1_000_000
 
+                if use_segmented:
+                    # The primes are streamed (counted and optionally written
+                    # to a file), never held in memory all at once, so saving
+                    # has to be decided before generation.
+                    file_path = (
+                        default_primes_path(limit)
+                        if ask_yes_no("💾 Save the primes to a file while generating? (Y/N) [N]: ")
+                        else None
+                    )
+                    start_time = time.perf_counter()
+                    try:
+                        summary = summarize_primes_segmented(limit, verbose, file_path)
+                    except OSError as e:
+                        print(f"❌ Error while writing the file: {e}\n")
+                        continue
+                    end_time = time.perf_counter()
+                    display_timing("Generation time", start_time, end_time)
+                    display_summary(summary, limit=limit)
+                    if file_path is not None:
+                        print(f"✅ Primes saved to: {file_path}")
+                    print()
+                    continue
+
+                start_time = time.perf_counter()
                 try:
-                    if use_segmented:
-                        primes = generate_primes_segmented(limit, verbose=verbose)
-                    else:
-                        primes = generate_primes(limit, verbose=verbose)
+                    primes = generate_primes(limit, verbose=verbose)
                 except MemoryError as e:
                     print(f"\n❌ Memory error: {e}")
                     print("\n💡 Suggestions:")
@@ -617,7 +743,9 @@ def main() -> int:
                 end_time = time.perf_counter()
 
                 print(f"\n{'='*60}")
-                if prime_flag:
+                if prime_flag and n >= MR_DETERMINISTIC_LIMIT:
+                    print(f"✅ {n:,} IS a prime number (probabilistic test, no known counterexample)")
+                elif prime_flag:
                     print(f"✅ {n:,} IS a prime number")
                 else:
                     print(f"❌ {n:,} is NOT a prime number")

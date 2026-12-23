@@ -35,8 +35,8 @@ Find exactly the first n prime numbers (e.g., the first 100, 1000, 10000 primes)
 
 Check whether a given number is prime.
 
-- **Fast verification**: O(√n) algorithm
-- **Optimization**: Only checks odd divisors
+- **Fast verification**: Miller-Rabin test with 12 fixed bases, O(log³ n) - instant even for numbers with hundreds of digits
+- **Exact**: Proven correct for every n below ~3.3·10²⁴; above that the result is marked as probabilistic (no known counterexample)
 - **Divisor display**: If the number is not prime, the program shows its proper divisors (excluding 1 and the number itself)
 - **Timing**: Detailed performance timing for the check
 
@@ -52,7 +52,7 @@ Check whether a given number is prime.
 #### 2. Segmented Sieve (Advanced)
 
 - **Selection**: Offered after a prompt only for limits greater than 1 billion
-- **Memory**: O(√n) auxiliary sieve space plus O(π(n)) for the returned prime list
+- **Memory**: O(√n) - in the program the primes are streamed: statistics are collected on the fly and, if requested, the primes are written to the file segment by segment, so they are never all held in memory
 - **Speed**: Optimal for very large ranges
 - **Usage**: Recommended by the prompt, but not selected automatically; exactly 1 billion uses the standard sieve
 
@@ -67,6 +67,7 @@ Check whether a given number is prime.
 ### 💾 Export to File
 
 - After a non-empty result in modes 1 or 2, the program asks whether to save it (default: N)
+- With the segmented sieve the question is asked before generation, because the primes are written while they are generated; such a file has the count at the end (`Number found: ...`)
 - If confirmed, the file is saved to the PNA/ directory when running `PNA.py`
 - Format: `primes_up_to_{limit}_{timestamp}.txt`
 - Content: Header + prime numbers (10 per line)
@@ -215,13 +216,14 @@ Largest:             49,999,991
 ```text
 ⚠️  VERY LARGE range (2,000,000,000)!
     Standard sieve estimate: ~1907 MB (~1.9 GB)
-    Segmented sieve estimate: ~43 MB for the sieve buffers; the returned prime list uses additional memory
+   Segmented sieve buffer: ~1.0 MB (recommended; primes are streamed, not kept in RAM)
 
-   💡 The segmented sieve uses significantly less memory for large ranges
+   💡 The segmented sieve uses significantly less sieve buffer memory
    Use the segmented sieve? (Y/N) [Y]: Y
 
 🔍 Searching for primes up to 2,000,000,000...
    Using segmented sieve (memory optimization)
+💾 Save the primes to a file while generating? (Y/N) [N]: Y
 Phase 1/2: Finding base primes up to 44,721...
 Phase 2/2: Processing 1,955 segments of size 1,000,000...
 Progress: 100.0% (processed up to 2,000,000,000)
@@ -236,9 +238,10 @@ Primes:              98,222,287
 Density:             4.9111%
 Smallest:            2
 Largest:             1,999,999,973
+First 10:            2, 3, 5, 7, 11, 13, 17, 19, 23, 29
+Last 10:             1999999817, 1999999829, 1999999853, 1999999861, 1999999871, 1999999873, 1999999913, 1999999927, 1999999943, 1999999973
 ============================================================
 
-💾 Save the primes to a file? (Y/N) [Y]: Y
 ✅ Primes saved to: /Users/.../PNA/primes_up_to_2000000000_20251212_144523.txt
 ```
 
@@ -455,7 +458,8 @@ def generate_primes_segmented(limit: int, verbose: bool = False) -> list[int]
     Advantages:
 
     - Processes the range in segments instead of allocating one sieve table for the whole range
-    - Still retains all discovered primes in the returned result list
+    - Still retains all discovered primes in the returned result list; use
+      iter_prime_segments() / summarize_primes_segmented() to stream them instead
     - Progress bar for tracking progress
 
     Algorithm:
@@ -598,6 +602,8 @@ result = generate_primes(sqrt_limit)  # Base primes, then all discovered primes
 segment = [True] * segment_size        # One segment at a time
 
 # Sieve buffers are bounded, but result retains every prime found.
+# iter_prime_segments() yields one segment's primes at a time instead, and
+# summarize_primes_segmented() counts/writes them without keeping them.
 
 ```
 

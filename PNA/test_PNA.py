@@ -120,5 +120,75 @@ class TestFormattingAndIO(unittest.TestCase):
             self.assertEqual(PNA.main(), 0)
 
 
+    def test_standard_sieve_shows_progress(self) -> None:
+        with patch("sys.stdout", new_callable=StringIO) as out:
+            PNA.generate_primes(5_000_000, verbose=True)
+        self.assertIn("Progress:", out.getvalue())
+
+    def test_is_prime_matches_sieve(self) -> None:
+        primes = set(PNA.generate_primes(100_000))
+        for n in range(-5, 100_001):
+            if PNA.is_prime(n) != (n in primes):
+                self.fail(f"is_prime({n}) is wrong")
+
+    def test_is_prime_rejects_pseudoprimes_and_accepts_large_primes(self) -> None:
+        composites = (
+            561, 41041, 3_215_031_751,  # Carmichael / strong pseudoprime to bases 2,3,5,7
+            3_825_123_056_546_413_051,  # strong pseudoprime to bases 2..23
+            (2**61 - 1) * (2**89 - 1),
+        )
+        for n in composites:
+            with self.subTest(n=n):
+                self.assertFalse(PNA.is_prime(n))
+        for n in (2**61 - 1, 2**89 - 1, 2**127 - 1, 2**521 - 1):
+            with self.subTest(n=n):
+                self.assertTrue(PNA.is_prime(n))
+
+    def test_streamed_summary_matches_list(self) -> None:
+        limit = 3_500_000
+        primes = PNA.generate_primes(limit)
+        summary = PNA.summarize_primes_segmented(limit)
+        self.assertEqual(summary.count, len(primes))
+        self.assertEqual(summary.head, primes[:20])
+        self.assertEqual(list(summary.tail), primes[-10:])
+
+    def test_streamed_file_matches_list(self) -> None:
+        limit = 2_100_000
+        primes = PNA.generate_primes(limit)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "primes.txt"
+            PNA.summarize_primes_segmented(limit, file_path=path)
+            lines = path.read_text(encoding="utf-8").splitlines()
+        number_lines = [line for line in lines if line and line[0].isdigit()]
+        written = [int(x) for line in number_lines for x in line.split(", ")]
+        self.assertEqual(written, primes)
+        self.assertTrue(all(len(line.split(", ")) == 10 for line in number_lines[:-1]))
+        self.assertEqual(lines[-1], f"Number found: {len(primes):,}")
+
+    def test_summary_display_for_small_and_large_counts(self) -> None:
+        with patch("sys.stdout", new_callable=StringIO) as out:
+            PNA.display_summary(PNA.PrimeSummary.from_list(PNA.generate_primes(30)), limit=30)
+            PNA.display_summary(PNA.PrimeSummary.from_list(PNA.generate_primes(1000)), limit=1000)
+        text = out.getvalue()
+        self.assertIn("All numbers:         2, 3, 5, 7, 11, 13, 17, 19, 23, 29", text)
+        self.assertIn("Last 10:             937, 941, 947, 953, 967, 971, 977, 983, 991, 997", text)
+
+
+    def test_main_segmented_mode_streams_and_saves(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "out.txt"
+            with (
+                patch("builtins.input", side_effect=["1", "Y", "4"]),
+                patch("PNA.get_valid_limit", return_value=(100, True)),
+                patch("PNA.default_primes_path", return_value=target),
+                patch("PNA.generate_primes_segmented", side_effect=AssertionError("list built")),
+                patch("sys.stdout", new_callable=StringIO) as out,
+            ):
+                self.assertEqual(PNA.main(), 0)
+            self.assertIn("Primes:              25", out.getvalue())
+            self.assertIn(f"Primes saved to: {target}", out.getvalue())
+            self.assertIn("Number found: 25", target.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
