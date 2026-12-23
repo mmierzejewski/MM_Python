@@ -198,7 +198,7 @@ def get_valid_count() -> Optional[int]:
         try:
             count_str = input(
                 f"Enter the number of Pythagorean triples to generate "
-                f"(1-{LARGE_COUNT_WARNING_THRESHOLD}): "
+                f"(1-{MAX_TRIPLE_COUNT:,}; above {LARGE_COUNT_WARNING_THRESHOLD:,} asks to confirm): "
             ).strip()
             count = int(count_str)
 
@@ -266,7 +266,7 @@ def display_triples(triples: List[PythagoreanTriple], primes: Set[int]) -> None:
     )
     print(f"{'=' * table_width}")
 
-    for idx, (triple, prime_str) in enumerate(zip(triples, prime_strs), 1):
+    for idx, (triple, prime_str) in enumerate(zip(triples, prime_strs, strict=True), 1):
         print(
             f"{idx:<{idx_w}} {triple.a:>{a_w}} {triple.b:>{b_w}} {triple.c:>{c_w}} "
             f"{triple.perimeter:>{p_w}} {triple.area:>{area_w}} {prime_str:<{primes_w}}"
