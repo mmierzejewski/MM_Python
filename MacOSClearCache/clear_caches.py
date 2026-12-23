@@ -8,7 +8,6 @@ import os
 import plistlib
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -36,6 +35,7 @@ class Target:
 # "trash"       – Trash (~/.Trash)
 # "browsers"    – web browser caches
 # "apps"        – popular app caches (Slack, Spotify, Teams, Discord…)
+# "discovered"  – caches found by name under Application Support (heuristic)
 # "mail"        – Mail.app cache
 # "ios_backups" – iOS/iPadOS backups stored by iTunes/Finder (⚠ large, destructive)
 # "quicklook"   – QuickLook thumbnail cache
@@ -487,7 +487,8 @@ def application_support_cache_targets(
             elif relative.parts[0] == "Code":
                 category = "developer"
             else:
-                category = "apps"
+                # Matched only by folder name, so it is opt-in.
+                category = "discovered"
 
             targets.append(
                 Target(candidate, f"Discovered cache ({relative.as_posix()})", category)
@@ -619,6 +620,7 @@ CATEGORY_LABELS: dict[str, str] = {
     "trash":        "Trash",
     "browsers":     "Browser Caches",
     "apps":         "Application Caches",
+    "discovered":   "Discovered App Caches (Application Support, heuristic)",
     "mail":         "Mail Cache",
     "ios_backups":  "iOS/iPadOS Backups ⚠",
     "quicklook":    "QuickLook Cache",
@@ -709,6 +711,7 @@ class TargetPlan:
     items: list[PlannedItem]
     warnings: list[str]
     scan_errors: int = 0
+    protected: frozenset[Path] = frozenset()
 
     @property
     def size(self) -> int:
@@ -718,6 +721,30 @@ class TargetPlan:
 def plan_item(path: Path, cutoff: float | None) -> tuple[PlannedItem, int]:
     scan = scan_tree(path, cutoff)
     return PlannedItem(path, scan.size, cutoff is None or scan.is_old), scan.errors
+
+
+def removable_candidates(children: list[Path], protected: frozenset[Path]) -> list[Path]:
+    """Expand children so that protected paths (targets of inactive categories,
+    e.g. ~/Library/Caches/pip while cleaning ~/Library/Caches) survive.
+
+    A protected child is skipped; a child that contains a protected path is
+    descended into instead of being removed whole. Symlinks are never
+    descended into, so a symlinked ancestor of a protected path is kept."""
+    if not protected:
+        return children
+    result: list[Path] = []
+    pending = list(children)
+    while pending:
+        candidate = pending.pop()
+        if candidate in protected:
+            continue
+        if any(path.is_relative_to(candidate) for path in protected):
+            if not candidate.is_symlink():
+                grandchildren, _ = list_children(candidate)
+                pending.extend(grandchildren)
+            continue
+        result.append(candidate)
+    return sorted(result)
 
 
 def list_children(path: Path) -> tuple[list[Path], list[str]]:
@@ -734,14 +761,19 @@ def list_children(path: Path) -> tuple[list[Path], list[str]]:
         return [], [f"  Warning – could not read {path}: {exc}"]
 
 
-def plan_target(target: Target, cutoff: float | None) -> TargetPlan:
+def plan_target(
+    target: Target,
+    cutoff: float | None,
+    protected: frozenset[Path] = frozenset(),
+) -> TargetPlan:
     """Scan a target once and record each removable item with its size and
-    age eligibility."""
-    plan = TargetPlan(target, [], [])
+    age eligibility. Paths in ``protected`` and everything below them are kept."""
+    plan = TargetPlan(target, [], [], protected=protected)
     if target.remove_self:
         candidates = [target.path] if os.path.lexists(target.path) else []
     else:
-        candidates, plan.warnings = list_children(target.path)
+        children, plan.warnings = list_children(target.path)
+        candidates = removable_candidates(children, protected)
     for candidate in candidates:
         item, errors = plan_item(candidate, cutoff)
         plan.items.append(item)
@@ -749,12 +781,16 @@ def plan_target(target: Target, cutoff: float | None) -> TargetPlan:
     return plan
 
 
-def plan_targets_in_parallel(targets: list[Target], cutoff: float | None) -> dict[Path, TargetPlan]:
+def plan_targets_in_parallel(
+    targets: list[Target],
+    cutoff: float | None,
+    protected: frozenset[Path] = frozenset(),
+) -> dict[Path, TargetPlan]:
     """Plan many targets concurrently (I/O bound)."""
     if not targets:
         return {}
     with ThreadPoolExecutor(max_workers=min(16, len(targets))) as pool:
-        plans = list(pool.map(lambda target: plan_target(target, cutoff), targets))
+        plans = list(pool.map(lambda target: plan_target(target, cutoff, protected), targets))
     return {plan.target.path: plan for plan in plans}
 
 
@@ -764,7 +800,7 @@ def refresh_plan(plan: TargetPlan, cutoff: float | None) -> None:
         return
     known = {item.path for item in plan.items}
     children, _ = list_children(plan.target.path)
-    for child in children:
+    for child in removable_candidates(children, plan.protected):
         if child not in known:
             item, errors = plan_item(child, cutoff)
             plan.items.append(item)
@@ -850,7 +886,7 @@ def remove_path(
     return execute_plan(plan, dry_run, to_trash)
 
 
-def resolve_targets(targets: list[Target]) -> list[Target]:
+def resolve_targets(targets: list[Target], verbose: bool = True) -> list[Target]:
     """Drop targets whose path is a subdirectory of another active target.
 
     Prevents double-counting and double-deletion when, for example, both
@@ -864,7 +900,7 @@ def resolve_targets(targets: list[Target]) -> list[Target]:
             skipped.append(target.label)
         else:
             result.append(target)
-    if skipped:
+    if skipped and verbose:
         print(
             "  [info] Skipped (already covered by a parent target): "
             + ", ".join(skipped)
@@ -879,7 +915,7 @@ def confirm(total_size: int, to_trash: bool, apps_count: int = 0) -> bool:
         print(f"\nEstimated space to reclaim: {format_size(total_size)}")
     action = "move the listed items to Trash" if to_trash else "permanently delete the listed items"
     if apps_count > 0:
-        warning = f"This will force-quit {apps_count} running application(s) and {action}."
+        warning = f"This will quit {apps_count} running application(s) and {action}."
     else:
         warning = f"This will {action}."
     reply = input(f"{warning} Continue? [y/N]: ")
@@ -1194,59 +1230,59 @@ PROTECTED_APP_NAMES: set[str] = {
     "WindowServer",
 }
 
-TARGET_BUNDLE_PREFIXES: tuple[str, ...] = (
-    "com.google.Chrome",
-    "org.mozilla.firefox",
-    "com.apple.Safari",
-    "com.microsoft.edgemac",
-    "com.brave.Browser",
-    "com.operasoftware.Opera",
-    "com.vivaldi.Vivaldi",
-    "company.thebrowser.Browser",
-    "com.tinyspeck.slackmacgap",
-    "com.spotify.client",
-    "com.microsoft.teams",
-    "com.microsoft.teams2",
-    "com.skype.skype",
-    "com.hnc.discord",
-    "com.valvesoftware.steam",
-    "net.whatsapp.WhatsApp",
-    "ru.keepcoder.Telegram",
-    "com.github.GitHubClient",
-    "com.bitwarden.desktop",
-    "io.balena.etcher",
-    "com.google.drivefs",
-    "com.microsoft.OneDrive",
-    "com.apple.mail",
-    "com.apple.dt.Xcode",
+@dataclass(frozen=True)
+class TargetApp:
+    categories: frozenset[str]
+    bundle_prefixes: tuple[str, ...]
+    names: tuple[str, ...]
+
+
+BROWSER = frozenset({"browsers", "system"})
+APP = frozenset({"apps", "system"})
+
+# Applications quit before cleaning, with the categories that hold their
+# caches. An app is quit only when one of its categories will be cleaned.
+# Most of them also keep caches in ~/Library/Caches, hence "system".
+TARGET_APPS: tuple[TargetApp, ...] = (
+    TargetApp(BROWSER, ("com.google.Chrome",), ("google chrome",)),
+    TargetApp(BROWSER, ("org.mozilla.firefox",), ("firefox",)),
+    TargetApp(BROWSER, ("com.apple.Safari",), ("safari",)),
+    TargetApp(BROWSER, ("com.microsoft.edgemac",), ("microsoft edge",)),
+    TargetApp(BROWSER, ("com.brave.Browser",), ("brave browser",)),
+    TargetApp(BROWSER, ("com.operasoftware.Opera",), ("opera",)),
+    TargetApp(BROWSER, ("com.vivaldi.Vivaldi",), ("vivaldi",)),
+    TargetApp(BROWSER, ("company.thebrowser.Browser",), ("arc",)),
+    TargetApp(APP, ("com.tinyspeck.slackmacgap",), ("slack",)),
+    TargetApp(APP, ("com.spotify.client",), ("spotify",)),
+    TargetApp(APP, ("com.microsoft.teams", "com.microsoft.teams2"), ("microsoft teams", "teams")),
+    TargetApp(APP, ("com.skype.skype",), ("skype",)),
+    TargetApp(APP, ("com.hnc.discord",), ("discord",)),
+    TargetApp(APP, ("com.valvesoftware.steam",), ("steam",)),
+    TargetApp(APP, ("net.whatsapp.WhatsApp",), ("whatsapp",)),
+    TargetApp(APP, ("ru.keepcoder.Telegram",), ("telegram",)),
+    TargetApp(APP, ("com.github.GitHubClient",), ("github desktop",)),
+    TargetApp(APP, ("com.bitwarden.desktop",), ("bitwarden",)),
+    TargetApp(APP, ("io.balena.etcher",), ("balenaetcher",)),
+    TargetApp(APP, ("com.google.drivefs",), ("google drive",)),
+    TargetApp(APP, ("com.microsoft.OneDrive",), ("onedrive",)),
+    TargetApp(frozenset({"mail"}), ("com.apple.mail",), ("mail",)),
+    TargetApp(frozenset({"developer", "system"}), ("com.apple.dt.Xcode",), ("xcode",)),
 )
 
-TARGET_APP_NAMES: set[str] = {
-    "google chrome",
-    "firefox",
-    "safari",
-    "microsoft edge",
-    "brave browser",
-    "opera",
-    "vivaldi",
-    "arc",
-    "slack",
-    "spotify",
-    "microsoft teams",
-    "teams",
-    "skype",
-    "discord",
-    "steam",
-    "whatsapp",
-    "telegram",
-    "github desktop",
-    "bitwarden",
-    "balenaetcher",
-    "google drive",
-    "onedrive",
-    "mail",
-    "xcode",
-}
+
+def matches_bundle(bundle_id: str, prefix: str) -> bool:
+    """Match a bundle ID or its sub-bundles (prefix + "."), so that
+    "com.apple.Safari" does not match "com.apple.SafariPlatformSupport.Helper"."""
+    return bundle_id == prefix or bundle_id.startswith(prefix + ".")
+
+
+def target_app_categories(name: str, bundle_id: str) -> frozenset[str]:
+    """Categories whose cleaning requires quitting this app (empty if none)."""
+    lower_name = name.lower()
+    for app in TARGET_APPS:
+        if lower_name in app.names or any(matches_bundle(bundle_id, p) for p in app.bundle_prefixes):
+            return app.categories
+    return frozenset()
 
 
 def get_protected_pids() -> set[int]:
@@ -1275,8 +1311,11 @@ def get_protected_pids() -> set[int]:
     return pids
 
 
-def get_running_applications() -> list[RunningApp]:
-    """Discover running user and target applications to close before cache cleanup."""
+def get_running_applications(categories: set[str] | None = None) -> list[RunningApp]:
+    """Discover running target applications to quit before cache cleanup.
+
+    With ``categories``, only apps whose caches belong to one of them are
+    returned; ``None`` returns every running target app."""
     protected_pids = get_protected_pids()
     host_term = os.environ.get("TERM_PROGRAM", "").lower()
     apps: list[RunningApp] = []
@@ -1303,6 +1342,7 @@ def get_running_applications() -> list[RunningApp]:
                 m_bundle = re.search(r"bundleID=\"([^\"]+)\"", block)
                 m_type = re.search(r"type=\"([^\"]+)\"", block)
                 m_path = re.search(r"bundle path=\"([^\"]+)\"", block)
+                m_file_type = re.search(r"fileType=\"([^\"]+)\"", block)
 
                 name = m_name.group(1)
                 bundle_id = m_bundle.group(1) if m_bundle else ""
@@ -1311,6 +1351,10 @@ def get_running_applications() -> list[RunningApp]:
 
                 if bundle_id in PROTECTED_BUNDLE_IDS or name in PROTECTED_APP_NAMES:
                     continue
+                # Only real applications can be asked to quit; app extensions and
+                # XPC services (fileType "XPC!") end with their host app.
+                if m_file_type and m_file_type.group(1) != "APPL":
+                    continue
 
                 lower_name = name.lower()
                 lower_bundle = bundle_id.lower()
@@ -1318,9 +1362,9 @@ def get_running_applications() -> list[RunningApp]:
                     if "code" in lower_name or "vscode" in lower_bundle:
                         continue
 
-                matches_target = (
-                    lower_name in TARGET_APP_NAMES
-                    or any(bundle_id.startswith(p) for p in TARGET_BUNDLE_PREFIXES)
+                app_categories = target_app_categories(name, bundle_id)
+                matches_target = bool(app_categories) and (
+                    categories is None or not app_categories.isdisjoint(categories)
                 )
 
                 if matches_target:
@@ -1351,66 +1395,95 @@ def still_running_apps(apps: list[RunningApp]) -> list[RunningApp]:
     return [app for app in apps if (app.pid, app.name, app.bundle_id) in current]
 
 
+QUIT_TIMEOUT_SECONDS = 10.0
+AUTOMATION_DENIED = "-1743"
+
+
+def process_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def request_quit(app: RunningApp) -> str:
+    """Ask an app to quit the way the Quit menu item does, so it can save its
+    state or ask about unsaved changes. Returns osascript's error, if any."""
+    target = (
+        f"application id {applescript_string(app.bundle_id)}"
+        if app.bundle_id
+        else f"application {applescript_string(app.name)}"
+    )
+    script = f"ignoring application responses\ntell {target} to quit\nend ignoring"
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", script], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    return result.stderr.strip() if result.returncode != 0 else ""
+
+
 def close_running_applications(
     apps: list[RunningApp],
     dry_run: bool = False,
-) -> list[str]:
-    """Force close running applications so cache files can be safely and completely deleted."""
+    timeout: float = QUIT_TIMEOUT_SECONDS,
+) -> tuple[list[str], list[str]]:
+    """Ask applications to quit so their cache files can be deleted completely.
+
+    Apps are never killed: one that is still running after ``timeout`` (for
+    example, waiting for the user to save a document) is left running and its
+    caches are cleaned while it runs.
+
+    Returns:
+        (output_lines, names_of_apps_that_quit)"""
     if not apps:
-        return []
+        return [], []
 
     lines: list[str] = []
-    print(f"\n[Force-Closing Applications ({len(apps)})]")
+    print(f"\n[Quitting Applications ({len(apps)})]")
 
     if dry_run:
         for app in apps:
-            line = f"  [dry-run] would force quit: {app.name} (PID {app.pid})"
+            line = f"  [dry-run] would quit: {app.name} (PID {app.pid})"
             print(line)
             lines.append(line)
-        return lines
+        return lines, []
 
-    # Step 1: Send SIGTERM for quick graceful flush
+    # One request per application, even if it runs several processes.
+    requests: dict[str, str] = {}
     for app in apps:
-        try:
-            os.kill(app.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            pass
+        key = app.bundle_id or app.name
+        if key not in requests:
+            requests[key] = request_quit(app)
+    errors = {app.pid: requests[app.bundle_id or app.name] for app in apps}
 
-    # Wait briefly up to 0.5s
-    time.sleep(0.5)
+    deadline = time.monotonic() + timeout
+    running = {app.pid for app in apps if process_exists(app.pid)}
+    while running and time.monotonic() < deadline:
+        time.sleep(0.25)
+        running = {pid for pid in running if process_exists(pid)}
 
-    # Step 2: Force kill (SIGKILL) any processes still running
-    closed_count = 0
     for app in apps:
-        print(f"  ▶ {app.name} (PID {app.pid}) … ", end="", flush=True)
-        still_running = True
-        try:
-            os.kill(app.pid, 0)
-        except ProcessLookupError:
-            still_running = False
-        except PermissionError:
-            still_running = True
-
-        if still_running:
-            try:
-                os.kill(app.pid, signal.SIGKILL)
-                print("Force Quit (SIGKILL)")
-                lines.append(f"  Force-closed: {app.name} (PID {app.pid})")
-                closed_count += 1
-            except ProcessLookupError:
-                print("OK")
-                lines.append(f"  Closed: {app.name} (PID {app.pid})")
-                closed_count += 1
-            except PermissionError as exc:
-                print(f"Warning – permission denied: {exc}")
-                lines.append(f"  Warning – could not close {app.name}: {exc}")
+        if app.pid not in running:
+            line = f"  Closed: {app.name} (PID {app.pid})"
         else:
-            print("OK")
-            lines.append(f"  Closed: {app.name} (PID {app.pid})")
-            closed_count += 1
+            reason = errors[app.pid] or "it may be waiting for you to save changes"
+            line = f"  Warning – {app.name} (PID {app.pid}) is still running ({reason}); not killed"
+            if AUTOMATION_DENIED in errors[app.pid]:
+                line += (
+                    "\n  Tip: allow your terminal to control apps in System Settings → "
+                    "Privacy & Security → Automation."
+                )
+        print(line)
+        lines.append(line)
 
-    print(f"Finished closing applications ({closed_count}/{len(apps)}).\n")
-    return lines
+    closed = [app.name for app in apps if app.pid not in running]
+    print(f"Finished quitting applications ({len(closed)}/{len(apps)}).\n")
+    return lines, closed
 
 
 def non_negative_days(value: str) -> float:
@@ -1503,12 +1576,12 @@ def main() -> int:
     parser.add_argument(
         "--interactive",
         action="store_true",
-        help="Ask for confirmation before cleaning each category.",
+        help="Ask which categories to clean before anything is quit or removed.",
     )
     parser.add_argument(
         "--no-kill-apps",
         action="store_true",
-        help="Do not force-quit running applications before cleaning caches.",
+        help="Do not quit running applications before cleaning caches.",
     )
     parser.add_argument(
         "--no-log",
@@ -1558,19 +1631,27 @@ def main() -> int:
     if args.to_trash and "trash" in active_categories:
         parser.error("--to-trash cannot be combined with the trash category")
 
-    active_targets = [t for t in get_all_targets() if t.category in active_categories]
-    active_targets = resolve_targets(active_targets)
-
-    # Group by category once to avoid repeated filtering
-    cats_to_targets: dict[str, list[Target]] = {}
-    for t in active_targets:
-        cats_to_targets.setdefault(t.category, []).append(t)
-
-    # Scan every target once; the plan is reused for cleaning, so sizes and
-    # age checks are not recomputed.
+    all_targets = get_all_targets()
     cutoff = age_cutoff(args.older_than)
-    plans = plan_targets_in_parallel(active_targets, cutoff)
-    apps_to_close = get_running_applications() if not args.no_kill_apps else []
+
+    def build_plan(
+        categories: set[str], verbose: bool = True
+    ) -> tuple[dict[str, list[Target]], dict[Path, TargetPlan]]:
+        """Plan the targets of ``categories``. Targets of every other category are
+        protected, so e.g. ~/Library/Caches/pip survives cleaning ~/Library/Caches
+        unless "packages" is selected too."""
+        selected = resolve_targets(
+            [t for t in all_targets if t.category in categories], verbose=verbose
+        )
+        protected = frozenset(t.path for t in all_targets if t.category not in categories)
+        by_category: dict[str, list[Target]] = {}
+        for t in selected:
+            by_category.setdefault(t.category, []).append(t)
+        # Scan every target once; the plan is reused for cleaning, so sizes and
+        # age checks are not recomputed.
+        return by_category, plan_targets_in_parallel(selected, cutoff, protected)
+
+    cats_to_targets, plans = build_plan(active_categories)
 
     # Print plan grouped by category
     for cat in sorted(active_categories):
@@ -1590,8 +1671,26 @@ def main() -> int:
         for task in brew_tasks:
             print(f"  ▶ {task.label}")
 
+    # Interactive choices are made before anything happens, so applications are
+    # only quit for categories that will really be cleaned.
+    selected_categories = set(active_categories)
+    if args.interactive:
+        print()
+        for cat in sorted(active_categories):
+            if not cats_to_targets.get(cat) and cat != "maintenance":
+                continue
+            if not confirm_category(CATEGORY_LABELS[cat]):
+                print(f"  [skipped by user] {CATEGORY_LABELS[cat]}")
+                selected_categories.discard(cat)
+        if selected_categories != active_categories:
+            # Re-plan so declined categories are protected inside the others.
+            cats_to_targets, plans = build_plan(selected_categories, verbose=False)
+
+    apps_to_close = (
+        get_running_applications(selected_categories) if not args.no_kill_apps else []
+    )
     if apps_to_close:
-        print(f"\n[Running Applications to Force-Quit ({len(apps_to_close)})]")
+        print(f"\n[Running Applications to Quit ({len(apps_to_close)})]")
         for app in apps_to_close:
             print(f"  ▶ {app.name} (PID: {app.pid})")
 
@@ -1601,10 +1700,11 @@ def main() -> int:
         print("Cancelled.")
         return 1
 
+    closed_apps: list[str] = []
     if apps_to_close:
         if not args.dry_run:
             apps_to_close = still_running_apps(apps_to_close)
-        close_running_applications(apps_to_close, dry_run=args.dry_run)
+        _, closed_apps = close_running_applications(apps_to_close, dry_run=args.dry_run)
 
     disk_before = shutil.disk_usage(Path.home()).free if not args.dry_run else None
 
@@ -1613,12 +1713,9 @@ def main() -> int:
     grand_bytes = 0
     category_summary: dict[str, dict[str, int]] = {}
 
-    for cat in sorted(active_categories):
+    for cat in sorted(selected_categories):
         cat_targets = cats_to_targets.get(cat, [])
         if not cat_targets:
-            continue
-        if args.interactive and not confirm_category(CATEGORY_LABELS[cat]):
-            print(f"  [skipped by user] {CATEGORY_LABELS[cat]}")
             continue
         cat_block: list[str] = []
         cat_entries = 0
@@ -1657,9 +1754,7 @@ def main() -> int:
         f"Done. {verb} ~{format_size(grand_bytes)} across {grand_entries} item(s)."
     )
 
-    if "maintenance" in active_categories and not (
-        args.interactive and not confirm_category(CATEGORY_LABELS["maintenance"])
-    ):
+    if "maintenance" in selected_categories:
         run_maintenance(brew_tasks, args.dry_run)
 
     if disk_before is not None:
@@ -1675,7 +1770,7 @@ def main() -> int:
             "timestamp": datetime.now().isoformat(),
             "dry_run": args.dry_run,
             "to_trash": args.to_trash,
-            "closed_apps": [a.name for a in apps_to_close] if not args.dry_run else [],
+            "closed_apps": closed_apps,
             "total_entries": grand_entries,
             "total_bytes": grand_bytes,
             "categories": category_summary,

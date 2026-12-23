@@ -1,16 +1,16 @@
 # 📊 BMI Calculator - Advanced
 
-Advanced BMI (Body Mass Index) calculator with health recommendations, gender awareness, and result export.
+Advanced BMI (Body Mass Index) calculator for adults with WHO categories, target-weight recommendations, and result export.
 
 ## ✨ Features
 
 - 📏 **Accurate BMI calculation** - formula: weight(kg) / (height(m))²
-- 👥 **Gender awareness** - different healthy ranges for men and women
+- 👥 **WHO healthy range** - one adult range (18.5 - 25), so the category and the recommendation always agree
 - 🎯 **Precise recommendations** - calculation of the target weight
 - 🔄 **Multiple calculations** - possibility to perform several measurements in one session
 - 💾 **Export to file** - save results with a timestamp
 - 📝 **Logging** - session tracking in a log file
-- 🛡️ **Error handling** - full validation and error handling
+- 🛡️ **Input validation** - plausible weight/height ranges, a hint when the height looks like meters, decimal comma accepted
 - 🌈 **Friendly UI** - emoji, colors, readable messages
 
 ## 📋 BMI Categories (according to WHO)
@@ -26,11 +26,13 @@ Advanced BMI (Body Mass Index) calculator with health recommendations, gender aw
 | 35.0 - 40.0 | Obesity class II | 🚨 Critical |
 | ≥ 40.0 | Extreme obesity class III | 🔴 Very critical |
 
-## 🎯 Healthy ranges by gender
+Lower bounds are inclusive and upper bounds exclusive (a BMI of exactly 25.0 is overweight).
 
-- **Men**: BMI 20.0 - 25.0
-- **Women**: BMI 19.0 - 24.0
-- **Other/General**: BMI 18.5 - 24.99
+## 🎯 Healthy range
+
+The WHO adult cutoffs are the same for men and women, so the calculator uses
+one healthy range for everyone: **BMI 18.5 - 25**. Recommendations are derived
+from the same range as the category, so they never contradict each other.
 
 ## 💻 Usage
 
@@ -43,11 +45,10 @@ python BMI.py
 ### Interactive flow
 
 1. **Enter your name** (optional)
-2. **Choose gender** (1-Male, 2-Female, 3-Other)
-3. **Weight** in kilograms
-4. **Height** in centimeters
-5. **Export** results (optional)
-6. **Calculate again** or finish
+2. **Weight** in kilograms (2 - 650)
+3. **Height** in centimeters (50 - 280)
+4. **Export** results (optional)
+5. **Calculate again** or finish
 
 ### Sample session
 
@@ -58,27 +59,21 @@ python BMI.py
 
 🤝 Nice to meet you, Jan!
 
-👤 Gender (affects the healthy range):
-   1. Male
-   2. Female
-   3. Other / Prefer not to say
-   Choice [3]: 1
-
 ⚖️  Enter your weight (kg): 75
 📏 Enter your height (cm): 175
 
 ==================================================
 ✅  Your BMI: 24.49
    Category: normal weight
-   Healthy range: 20 - 25
+   Healthy range (WHO, adults): 18.5 - 25.0
 ==================================================
 
-🎉 Congratulations, Jan! Your weight is normal!
-   You are in the healthy range 20 - 25.
-   Keep up a healthy lifestyle! 💪
+💡 Congratulations, Jan! Your weight is normal!
+   You are in the healthy range 18.5 - 25.0.
+   Keep up a healthy lifestyle!
 
 💾 Save the result to a file? (Y/N) [N]: Y
-💾 Result saved to file: bmi_wynik_20251212_143022.txt
+💾 Result saved to file: /path/to/BMI/bmi_result_20251212_143022.txt
 
 🔄 Calculate again? (Y/N) [N]: N
 
@@ -88,16 +83,20 @@ python BMI.py
 
 ## 📁 Generated files
 
+Both files are written next to `BMI.py`, whatever the current directory.
+
 ### Log file: `bmi_calculator.log`
+
+The log contains no personal data (no name or weight).
 
 ```text
 2025-12-12 14:30:15 - INFO - BMI calculator started
-2025-12-12 14:30:22 - INFO - Calculated BMI: 24.49 for Jan (gender: male)
-2025-12-12 14:30:25 - INFO - Result exported to bmi_wynik_20251212_143022.txt
+2025-12-12 14:30:22 - INFO - Calculated BMI: 24.49 (normal weight)
+2025-12-12 14:30:25 - INFO - Result exported to bmi_result_20251212_143022.txt
 2025-12-12 14:30:30 - INFO - Calculator stopped
 ```
 
-### Export file: `bmi_wynik_YYYYMMDD_HHMMSS.txt`
+### Export file: `bmi_result_YYYYMMDD_HHMMSS.txt`
 
 ```text
 ==================================================
@@ -106,7 +105,6 @@ python BMI.py
 
 Date: 2025-12-12 14:30:22
 Name: Jan
-Gender: male
 Weight: 75.0 kg
 Height: 175.0 cm
 
@@ -115,7 +113,7 @@ Category: normal weight
 
 RECOMMENDATIONS:
 Congratulations, Jan! Your weight is normal!
-You are in the healthy range 20 - 25.
+You are in the healthy range 18.5 - 25.0.
 Keep up a healthy lifestyle!
 
 ==================================================
@@ -144,7 +142,7 @@ Target weight = target_BMI × (height(m))²
 - Weight: 85 kg
 - BMI = 85 / (1.75)² = 27.76 → **Overweight**
 
-To reach a BMI of 25 (upper healthy limit for men):
+To reach a BMI of 25 (upper limit of the healthy range):
 
 - Target weight = 25 × (1.75)² = 76.56 kg
 - Weight to lose: 85 - 76.56 = **8.44 kg**
@@ -155,7 +153,6 @@ To reach a BMI of 25 (upper healthy limit for men):
 | --- | --- | --- |
 | Shebang & encoding | ❌ | ✅ |
 | Type hints | ⚠️ Partial | ✅ Full |
-| Gender awareness | ❌ | ✅ |
 | Multiple calculations | ❌ | ✅ |
 | Precise weight calculations | ❌ | ✅ |
 | Export to file | ❌ | ✅ |
@@ -200,11 +197,26 @@ BMI is an **approximate indicator** and does not account for:
 - [CDC BMI Information](https://www.cdc.gov/healthyweight/assessing/bmi/index.html)
 - [NIH BMI Calculator](https://www.nhlbi.nih.gov/health/educational/lose_wt/BMI/bmicalc.htm)
 
+## 🧪 Tests
+
+```bash
+cd BMI
+python -m pytest  # requires pytest
+```
+
 ## 📝 Changelog
+
+### Version 2.1
+
+- 🐛 Category and recommendation no longer contradict each other: one WHO healthy range (18.5 - 25) replaces the gender-specific ranges, and the gender question was removed
+- 🛡️ Plausible weight/height ranges, a hint for heights entered in meters, decimal comma accepted
+- 🔒 The log no longer contains the user's name
+- 📁 Log and export files are written next to the script; exports are named `bmi_result_*.txt`
+- 🔧 English function names; logging is configured when the program starts, not on import
 
 ### Version 2.0 (2025-12-12)
 
-- ✨ Added gender awareness
+- ✨ Added gender awareness (removed in 2.1)
 - ✨ Multiple calculations in one session
 - ✨ Export results to file
 - ✨ Logging to file

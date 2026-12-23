@@ -57,13 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--rpc-port",
         type=int,
         default=0,
-        help="aria2 RPC port exposed on host interfaces (default: random free port)",
+        help="aria2 RPC port (default: random free port)",
     )
     parser.add_argument(
         "--listen-address",
         choices=("localhost", "127.0.0.1", "0.0.0.0"),
-        default="0.0.0.0",
-        help="RPC listen scope: localhost or 0.0.0.0 (default: 0.0.0.0)",
+        default="localhost",
+        help="RPC listen scope: localhost or 0.0.0.0 (default: localhost)",
     )
     parser.add_argument(
         "--local-only",
@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--public-rpc",
         action="store_true",
-        help="Shortcut for --listen-address 0.0.0.0.",
+        help="Shortcut for --listen-address 0.0.0.0 (exposes RPC on all host interfaces).",
     )
     parser.add_argument(
         "--timeout",
@@ -157,7 +157,7 @@ def get_output_directory(default_output: str = ".") -> str:
     return str(output_path)
 
 
-def collect_interactive_sources() -> tuple[str | None, str | None]:
+def collect_interactive_sources() -> list[str]:
     print("Enter magnet links or paths to .torrent files.")
     print("Enter one entry per line; an empty line finishes.")
 
@@ -173,7 +173,7 @@ def collect_interactive_sources() -> tuple[str | None, str | None]:
             if entries:
                 break
             print("   Enter at least one source")
-            raise SystemExit(2)
+            raise SystemExit(2) from None
         if not source:
             if entries:
                 break
@@ -184,12 +184,7 @@ def collect_interactive_sources() -> tuple[str | None, str | None]:
         if len(entries) == 1:
             print("   (press Enter to finish or provide another source)")
 
-    if len(entries) == 1:
-        return entries[0], None
-
-    batch_file = Path(tempfile.NamedTemporaryFile(prefix="torrent-batch-", suffix=".txt", delete=False).name)
-    batch_file.write_text("\n".join(entries) + "\n", encoding="utf-8")
-    return None, str(batch_file)
+    return entries
 
 
 def interactive_args(args: argparse.Namespace, full_interactive: bool = True) -> argparse.Namespace:
@@ -200,7 +195,7 @@ def interactive_args(args: argparse.Namespace, full_interactive: bool = True) ->
         args.output = get_output_directory(args.output)
 
     if not args.source and not args.batch_file:
-        args.source, args.batch_file = collect_interactive_sources()
+        args.interactive_sources = collect_interactive_sources()
 
     if not args.allow_overwrite:
         args.allow_overwrite = prompt_bool(
@@ -225,7 +220,7 @@ def interactive_args(args: argparse.Namespace, full_interactive: bool = True) ->
 
 
 def resolve_sources(args: argparse.Namespace) -> list[str]:
-    sources: list[str] = []
+    sources: list[str] = list(getattr(args, "interactive_sources", None) or [])
 
     if args.source:
         sources.append(args.source)
@@ -336,12 +331,22 @@ class Aria2Runtime:
         self.client: aria2p.Client | None = None
         self.api: aria2p.API | None = None
 
+    def write_config(self) -> Path:
+        """Write the RPC secret to a private config file, so it does not appear in
+        the aria2c command line (visible to every local user via ps)."""
+        config_path = Path(self.runtime_dir.name) / "aria2.conf"
+        descriptor = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as config:
+            config.write(f"rpc-secret={self.rpc_secret}\n")
+        return config_path
+
     def start(self) -> aria2p.API:
         aria2c_path = shutil.which("aria2c")
         if aria2c_path is None:
             ensure_aria2()
 
         rpc_listen_all = self.listen_address == "0.0.0.0"
+        config_path = self.write_config()
 
         command = [
             aria2c_path or "aria2c",
@@ -349,7 +354,7 @@ class Aria2Runtime:
             "--enable-rpc=true",
             f"--rpc-listen-all={'true' if rpc_listen_all else 'false'}",
             f"--rpc-listen-port={self.rpc_port}",
-            f"--rpc-secret={self.rpc_secret}",
+            f"--conf-path={config_path}",
             f"--dir={self.output_dir}",
             f"--listen-port={self.listen_port}-{self.listen_port_end}",
             f"--dht-listen-port={self.listen_port}-{self.listen_port_end}",
@@ -358,7 +363,6 @@ class Aria2Runtime:
             "--summary-interval=0",
             "--console-log-level=warn",
             "--bt-save-metadata=true",
-            "--no-conf=true",
         ]
         subprocess.run(command, check=True, capture_output=True, text=True)
 
@@ -377,7 +381,7 @@ class Aria2Runtime:
                         f"Failed to start aria2 RPC on port {self.rpc_port}.",
                         file=sys.stderr,
                     )
-                    raise SystemExit(1)
+                    raise SystemExit(1) from None
                 time.sleep(0.2)
 
         logging.info("Started aria2 RPC on port %d", self.rpc_port)
@@ -579,7 +583,7 @@ def main() -> None:
         except KeyboardInterrupt:
             logging.info("Interactive mode interrupted by the user")
             print("\nInterrupted.")
-            raise SystemExit(130)
+            raise SystemExit(130) from None
         except ValueError as error:
             logging.exception("Invalid value in interactive mode")
             print(f"Invalid value in interactive mode: {error}", file=sys.stderr)
@@ -612,7 +616,7 @@ def main() -> None:
     except KeyboardInterrupt:
         logging.info("Download interrupted by the user")
         print("\nDownload interrupted.")
-        raise SystemExit(130)
+        raise SystemExit(130) from None
     except Exception:
         logging.exception("Unexpected error during download")
         raise

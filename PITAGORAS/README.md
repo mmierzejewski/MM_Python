@@ -129,7 +129,7 @@ Choose an option:
 
 Your choice (1/2): 1
 
-Enter the number of Pythagorean triples to generate (1-1000): 10
+Enter the number of Pythagorean triples to generate (1-100,000; above 1,000 asks to confirm): 10
 ```
 
 ### Step 3: Get the results
@@ -425,3 +425,10 @@ Free to use and modify.
 ---
 
 **💡 Tip:** The program is ideal for educational purposes, exploring number theory, and generating test sets for geometric algorithms!
+
+## Tests
+
+```bash
+cd PITAGORAS
+python -m pytest  # requires pytest
+```

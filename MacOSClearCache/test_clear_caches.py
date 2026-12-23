@@ -126,6 +126,7 @@ class ClearCachesTests(unittest.TestCase):
             self.assertEqual(discovered["Google/Chrome/Default/Cache"].category, "browsers")
             self.assertIn("Nikon/NX Studio/Cache", discovered)
             self.assertIn("Shared App/Shared Dictionary/cache", discovered)
+            self.assertEqual(discovered["Nikon/NX Studio/Cache"].category, "discovered")
             self.assertNotIn("Drive/content_cache", discovered)
             self.assertNotIn("Chat/blob_storage", discovered)
 
@@ -369,20 +370,125 @@ class ClearCachesTests(unittest.TestCase):
         output = io.StringIO()
         with patch("os.kill") as mock_kill:
             with contextlib.redirect_stdout(output):
-                lines = clear_caches.close_running_applications(apps, dry_run=True)
+                lines, closed = clear_caches.close_running_applications(apps, dry_run=True)
             mock_kill.assert_not_called()
-            self.assertTrue(any("[dry-run] would force quit" in line for line in lines))
+            self.assertTrue(any("[dry-run] would quit" in line for line in lines))
 
-    def test_close_running_applications_kills_process(self) -> None:
-        apps = [clear_caches.RunningApp(name="TestApp", pid=55555)]
-        output = io.StringIO()
-        with patch("os.kill") as mock_kill, patch("time.sleep"):
-            # First os.kill is SIGTERM, second is os.kill(pid, 0) which raises ProcessLookupError (exited)
-            mock_kill.side_effect = [None, ProcessLookupError()]
-            with contextlib.redirect_stdout(output):
-                lines = clear_caches.close_running_applications(apps, dry_run=False)
-            self.assertTrue(mock_kill.called)
-            self.assertTrue(any("Closed: TestApp" in line for line in lines))
+    def test_close_running_applications_requests_quit_without_signals(self) -> None:
+        apps = [clear_caches.RunningApp(name="TestApp", pid=55555, bundle_id="com.test.app")]
+        with patch("subprocess.run") as mock_run, patch("os.kill") as mock_kill, patch("time.sleep"):
+            mock_run.return_value.returncode = 0
+            mock_kill.side_effect = ProcessLookupError()
+            with contextlib.redirect_stdout(io.StringIO()):
+                lines, closed = clear_caches.close_running_applications(apps, dry_run=False)
+
+        script = mock_run.call_args[0][0][2]
+        self.assertIn('tell application id "com.test.app" to quit', script)
+        self.assertEqual({c.args[1] for c in mock_kill.call_args_list}, {0})
+        self.assertTrue(any("Closed: TestApp" in line for line in lines))
+        self.assertEqual(closed, ["TestApp"])
+
+    def test_close_running_applications_leaves_unresponsive_app_running(self) -> None:
+        apps = [clear_caches.RunningApp(name="Xcode", pid=55555, bundle_id="com.apple.dt.Xcode")]
+        with patch("subprocess.run") as mock_run, patch("os.kill") as mock_kill:
+            mock_run.return_value.returncode = 0
+            with contextlib.redirect_stdout(io.StringIO()):
+                lines, closed = clear_caches.close_running_applications(apps, dry_run=False, timeout=0)
+
+        self.assertEqual({c.args[1] for c in mock_kill.call_args_list}, {0})
+        self.assertTrue(any("still running" in line and "not killed" in line for line in lines))
+        self.assertEqual(closed, [])
+
+    def test_get_running_applications_only_for_selected_categories(self) -> None:
+        sample_lsappinfo = """
+ 1) "Google Chrome" ASN:0x0-0x3333:
+    bundleID="com.google.Chrome"
+    pid = 1003 type="Foreground"
+ 2) "Slack" ASN:0x0-0x4444:
+    bundleID="com.tinyspeck.slackmacgap"
+    pid = 1004 type="Foreground"
+ 3) "Mail" ASN:0x0-0x5555:
+    bundleID="com.apple.mail"
+    pid = 1005 type="Foreground" fileType="APPL"
+ 4) "Wypełnianie (GitHub Desktop)" ASN:0x0-0x6666:
+    bundleID="com.apple.SafariPlatformSupport.Helper"
+    pid = 1006 type="BackgroundOnly" fileType="XPC!"
+ 5) "OneDrive File Provider" ASN:0x0-0x7777:
+    bundleID="com.microsoft.OneDrive.FileProvider"
+    pid = 1007 type="BackgroundOnly" fileType="XPC!"
+"""
+        expectations = {
+            frozenset({"packages"}): [],
+            frozenset({"browsers"}): ["Google Chrome"],
+            frozenset({"system"}): ["Google Chrome", "Slack"],
+            frozenset({"mail"}): ["Mail"],
+        }
+        for categories, expected in expectations.items():
+            with self.subTest(categories=sorted(categories)):
+                with patch("subprocess.run") as mock_run, \
+                        patch.object(clear_caches, "get_protected_pids", return_value=set()):
+                    mock_run.return_value.returncode = 0
+                    mock_run.return_value.stdout = sample_lsappinfo
+                    apps = clear_caches.get_running_applications(set(categories))
+                self.assertEqual([a.name for a in apps], expected)
+
+    def test_bundle_prefix_matches_only_whole_components(self) -> None:
+        self.assertEqual(clear_caches.target_app_categories("Helper", "com.apple.SafariPlatformSupport.Helper"),
+                         frozenset())
+        self.assertIn("browsers", clear_caches.target_app_categories("Safari", "com.apple.Safari"))
+        self.assertIn("apps", clear_caches.target_app_categories("X", "com.microsoft.teams2"))
+        self.assertIn("apps", clear_caches.target_app_categories("X", "com.tinyspeck.slackmacgap.helper"))
+
+    def test_interactive_choices_decide_which_apps_are_quit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            cache = Path(temporary_directory) / "browser"
+            cache.mkdir()
+            (cache / "data").write_text("x")
+            targets = [clear_caches.Target(cache, "Browser", "browsers")]
+            with patch("sys.argv", ["clear_caches.py", "--categories", "browsers",
+                                    "--interactive", "--dry-run", "--no-log"]), \
+                    patch.object(clear_caches, "get_all_targets", return_value=targets), \
+                    patch.object(clear_caches, "confirm_category", return_value=False), \
+                    patch.object(clear_caches, "get_running_applications", return_value=[]) as mock_apps, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                clear_caches.main()
+
+            mock_apps.assert_called_once_with(set())
+            self.assertTrue((cache / "data").exists())
+
+    def test_inactive_category_targets_are_protected_inside_active_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            caches = Path(temporary_directory)
+            for name in ("junk", "pip", "Google/Chrome", "Google/Other"):
+                (caches / name).mkdir(parents=True)
+            protected = frozenset({caches / "pip", caches / "Google" / "Chrome"})
+
+            plan = clear_caches.plan_target(
+                clear_caches.Target(caches, "Caches", "system"), None, protected
+            )
+            (caches / "pip" / "late.whl").write_text("x")
+            clear_caches.refresh_plan(plan, None)
+            clear_caches.execute_plan(plan, dry_run=False)
+
+            remaining = sorted(p.relative_to(caches).as_posix() for p in caches.rglob("*"))
+            self.assertEqual(remaining, ["Google", "Google/Chrome", "pip", "pip/late.whl"])
+
+    def test_main_protects_targets_of_excluded_categories(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            caches = Path(temporary_directory)
+            (caches / "pip").mkdir()
+            (caches / "junk").mkdir()
+            targets = [
+                clear_caches.Target(caches, "Caches", "system"),
+                clear_caches.Target(caches / "pip", "pip", "packages"),
+            ]
+            with patch("sys.argv", ["clear_caches.py", "--categories", "system",
+                                    "--yes", "--no-kill-apps", "--no-log", "--no-notify"]), \
+                    patch.object(clear_caches, "get_all_targets", return_value=targets), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                clear_caches.main()
+
+            self.assertEqual([p.name for p in caches.iterdir()], ["pip"])
 
     def test_stale_jetbrains_keeps_newest_version_per_product(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -419,7 +525,7 @@ class ClearCachesTests(unittest.TestCase):
         with patch("builtins.input", return_value="y") as mock_input, contextlib.redirect_stdout(output):
             res = clear_caches.confirm(1024, to_trash=False, apps_count=5)
             self.assertTrue(res)
-            mock_input.assert_called_with("This will force-quit 5 running application(s) and permanently delete the listed items. Continue? [y/N]: ")
+            mock_input.assert_called_with("This will quit 5 running application(s) and permanently delete the listed items. Continue? [y/N]: ")
 
     def test_is_root_user(self) -> None:
         with patch("os.geteuid", return_value=0):

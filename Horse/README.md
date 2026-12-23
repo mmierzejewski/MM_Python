@@ -11,10 +11,10 @@ The Knight's Tour is a classic mathematical problem that involves finding a sequ
 ### 🔧 Computational features
 
 - ♟️ **Warnsdorff's heuristic** - intelligent optimization of move selection
-- 🔄 **Backtracking** - finding a solution with backtracking
+- 🔄 **Backtracking** - iterative (explicit stack), so large boards such as 32×32 are not limited by Python's recursion limit
 - 📊 **Best-result tracking** - saving partial solutions
 - ⏱️ **Timeout protection** - protection against infinite loops
-- 📈 **Detailed statistics** - time, backtracks, recursion depth
+- 📈 **Detailed statistics** - time, backtracks, search depth
 - 💾 **Export to file** - saving solutions with full statistics
 - 📝 **Logging** - history of all operations
 
@@ -141,7 +141,7 @@ STATISTICS:
 Execution time: 0.00s
 Number of attempts: 25
 Backtracks: 0
-Maximum recursion depth: 24
+Maximum search depth: 24
 ```
 
 ### 4. Programmatic usage
@@ -194,27 +194,32 @@ The program uses **Warnsdorff's heuristic** to optimize backtracking:
 ### Pseudocode
 
 ```text
-function solve_recursive(x, y, move_num, depth):
-    if timeout:
-        raise TimeoutError
+function search(start):
+    path  = [start]
+    stack = [moves_sorted_by_degree(start)]       # Warnsdorff
 
-    if move_num == total_cells + 1:
-        return True  # Solution found
+    while stack not empty:
+        if timeout: raise TimeoutError
 
-    possible_moves = get_possible_moves(x, y)
-    sort(possible_moves, key=degree)  # Warnsdorff
+        next = stack.top.next_move()
+        if next is None:                          # dead end
+            stack.pop()
+            if path has more than the start:
+                board[path.pop()] = UNVISITED     # backtrack
+                backtracks++
+            continue
 
-    for (_, next_x, next_y) in possible_moves:
-        board[next_x][next_y] = move_num
-
-        if solve_recursive(next_x, next_y, move_num + 1, depth + 1):
-            return True
-
-        board[next_x][next_y] = UNVISITED  # Backtrack
-        backtracks++
+        board[next] = len(path) + 1
+        path.push(next)
+        if len(path) == total_cells:
+            return True                           # solution found
+        stack.push(moves_sorted_by_degree(next))
 
     return False
 ```
+
+The explicit stack replaces recursion, which previously failed with
+`RecursionError` on boards with more than ~1000 squares.
 
 ---
 
@@ -225,7 +230,7 @@ function solve_recursive(x, y, move_num, depth):
 | `is_safe()` | O(1) | Bounds and state check |
 | `count_onward_moves()` | O(8) = O(1) | 8 knight directions |
 | `get_possible_moves()` | O(8 log 8) = O(1) | Sorting 8 elements |
-| `solve_recursive()` | **O(8^(n²))** | Exponential (backtracking) |
+| `search()` | **O(8^(n²))** | Exponential (backtracking) |
 
 **Note:** Warnsdorff's heuristic reduces the actual complexity in practice from hours down to seconds!
 
@@ -267,7 +272,7 @@ Solution statistics.
 
 - `time_elapsed: float` - execution time in seconds
 - `backtracks: int` - number of backtracks
-- `max_depth: int` - maximum recursion depth
+- `max_depth: int` - maximum search depth
 - `total_attempts: int` - total number of attempts
 - `timeout_occurred: bool` - whether a timeout occurred
 
@@ -357,7 +362,7 @@ Exports the solution to a text file.
 
 ### 4. Computer science
 
-- Demonstration of recursion
+- Demonstration of backtracking (with an explicit stack instead of recursion)
 - Example of a state space
 - Computational complexity
 
@@ -496,3 +501,10 @@ Branch: developer
 ---
 
 **⭐ Code rating: 10/10** - Professional solver with all best practices!
+
+## 🧪 Tests
+
+```bash
+cd Horse
+python -m pytest  # requires pytest
+```

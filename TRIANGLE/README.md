@@ -94,7 +94,7 @@ The exact output path depends on the directory containing `triangle_3d.py`.
 ### Geometric Validation
 
 - ✅ Check whether the points are not identical
-- ✅ Check for collinearity (cross product with an explicit tolerance)
+- ✅ Check for collinearity (cross product with a relative tolerance, so it works at any coordinate scale)
 - ⚠️ Error messages for invalid configurations
 
 ### Calculations
@@ -147,7 +147,8 @@ The exact output path depends on the directory containing `triangle_3d.py`.
 ## 🔍 Technical Details
 
 - **Type hints**: Full type annotations (`List[float]`, `Tuple`, `np.ndarray`)
-- **Collinearity tolerance**: `1e-10` (explicitly defined constant)
+- **Collinearity tolerance**: `1e-9`, relative: points are collinear when |AB × AC| ≤ 1e-9 · |AB| · |AC|, i.e. the angle at A is below ~1e-9 rad
+- **Equal axis scale**: the 3D axes use the same scale, so the triangle's shape is not distorted
 - **Image format**: PNG with matplotlib's default DPI
 - **Coordinate system**: Standard right-handed (X-right, Y-forward, Z-up)
 
@@ -212,3 +213,10 @@ Error! Enter numbers (e.g. 1.5, 2, -3.14)
 
 **Author**: [@mmierzejewski](https://github.com/mmierzejewski)  
 **Project**: [MM_Python/TRIANGLE](https://github.com/mmierzejewski/MM_Python/tree/developer/TRIANGLE)
+
+## Tests
+
+```bash
+cd TRIANGLE
+python -m pytest  # requires pytest
+```

@@ -20,7 +20,7 @@ __pycache__/
 
 # BMI Calculator
 BMI/*.log
-BMI/bmi_wynik_*.txt
+BMI/bmi_result_*.txt
 BMI/bmi_calculator.log
 
 # YT-DLP Downloads & Logs
@@ -60,6 +60,10 @@ TRIANGLE/*.png
 # OS specific
 Thumbs.db
 .DS_Store
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
 
 # Temporary files
 *.tmp

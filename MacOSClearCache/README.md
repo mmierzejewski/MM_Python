@@ -7,30 +7,40 @@ system reindexing.
 ## Features
 
 - **Category-based targets** – dozens of well-known cache/log locations grouped
-  into 13 categories: `system`, `trash`, `browsers`, `apps`, `mail`,
-  `ios_backups`, `quicklook`, `crashreports`, `developer`, `packages`,
-  `logs`, `stale`, `maintenance`.
+  into 14 categories: `system`, `trash`, `browsers`, `apps`, `discovered`,
+  `mail`, `ios_backups`, `quicklook`, `crashreports`, `developer`,
+  `packages`, `logs`, `stale`, `maintenance`.
 - **Safe by default** – only a curated subset of low-risk categories runs
   unless you opt in with `--all` or `--categories`.
 - **Dry-run mode** – preview exactly what would be removed before deleting
   anything.
-- **Force-close running applications** – force-quits known target
-  applications whose caches are cleaned (browsers, Slack, Spotify, etc.) so
-  that cache files are unlocked and not immediately recreated. Other apps,
-  terminals, shells, and host IDEs are never closed. Each PID is re-checked
-  against the same app name and bundle ID right before signalling, which
-  greatly reduces (but cannot fully eliminate) the risk of signalling a PID
-  reused after confirmation. Scheduled
-  runs never close applications.
+- **Quit running applications** – asks known target applications
+  (browsers, Slack, Spotify, Mail, Xcode, etc.) to quit, the same way the
+  Quit menu item does, so cache files are unlocked and not immediately
+  recreated. Only apps whose caches belong to a category being cleaned are
+  quit (e.g. `--categories packages` quits nothing). Apps are never killed:
+  an app still running after 10 seconds (for example, asking about unsaved
+  changes) is left running and reported. App extensions, XPC services,
+  other apps, terminals, shells, and host IDEs are never touched. The first
+  run may ask you to allow your terminal to control those apps (System
+  Settings → Privacy & Security → Automation). Scheduled runs never quit
+  applications.
 - **Automatic deduplication** – if an enabled target is nested inside another
   enabled target (e.g. `~/Library/Caches/pip` under `~/Library/Caches`), the
   child is skipped to avoid double counting/deletion.
+- **Disabled categories are protected** – a known target of a category that
+  is not selected (or is excluded) survives even when it lies inside a
+  selected one. For example, the default run cleans `~/Library/Caches` but
+  keeps `~/Library/Caches/pip` and `~/Library/Caches/Homebrew`, because
+  `packages` is not enabled by default.
 - **Browser profile discovery** – automatically finds per-profile `Cache`,
   `Code Cache`, and `Service Worker/CacheStorage` folders for Chrome, Edge,
   and Brave under `Application Support`.
 - **Additional app cache discovery** – finds conventional Chromium caches
   under `Application Support` and `Library/Containers` cache folders for
-  third-party sandboxed apps. Persistent stores such as `blob_storage`,
+  third-party sandboxed apps. Folders under `Application Support` that are
+  matched only by name (e.g. `Cache`, `GPUCache`) go to the opt-in
+  `discovered` category, because some apps keep data there. Persistent stores such as `blob_storage`,
   Service Worker storage, and Drive content caches are excluded, and large
   private folders such as `MobileSync` are not scanned.
 - **Age filtering** – `--older-than DAYS` removes a directory only when every
@@ -38,7 +48,8 @@ system reindexing.
   age cannot be checked, the whole top-level item is skipped.
 - **Move to Trash option** – `--to-trash` moves items to `~/.Trash` instead of
   permanently deleting them.
-- **Interactive mode** – `--interactive` asks for per-category confirmation.
+- **Interactive mode** – `--interactive` asks about each category up front,
+  before any application is quit or anything is removed.
 - **External target config** – add extra paths without editing the script via
   a `targets.json` file (see [Custom targets](#custom-targets)).
 - **JSON run log** – a summary of each run is written to
@@ -139,8 +150,8 @@ python3 clear_caches.py --uninstall-schedule
 | `--no-reindex` | Keep the default of skipping reindexing (useful in scripts). |
 | `--older-than DAYS` | Only remove top-level items whose complete tree is older than `DAYS` (a non-negative number); newer or unverifiable trees are skipped. |
 | `--to-trash` | Move items to `~/.Trash` instead of permanently deleting them. |
-| `--interactive` | Ask for confirmation before cleaning each category. |
-| `--no-kill-apps` | Do not force-quit running applications before cleaning caches. |
+| `--interactive` | Ask which categories to clean before anything is quit or removed. |
+| `--no-kill-apps` | Do not quit running applications before cleaning caches. |
 | `--no-log` | Do not write a JSON summary log. |
 | `--no-notify` | Do not send a macOS notification when done. |
 | `--install-schedule HH:MM` | Install a `launchd` agent to run this script daily at the given time. |
@@ -153,7 +164,8 @@ python3 clear_caches.py --uninstall-schedule
 | `system` | Generic OS-level caches (`~/Library/Caches`, `~/.cache`) | ✓ |
 | `trash` | Trash (`~/.Trash`) | – |
 | `browsers` | Web browser caches (Chrome, Firefox, Safari, Edge, Brave, Opera, Vivaldi, Arc) | ✓ |
-| `apps` | Popular app caches (Slack, Spotify, Teams, Discord, Steam, WhatsApp, Telegram, Foxit updater downloads) | ✓ |
+| `apps` | Popular app caches (Slack, Spotify, Teams, Discord, Steam, WhatsApp, Telegram, Foxit updater downloads) and `Caches` folders of third-party sandboxed apps | ✓ |
+| `discovered` | Folders under `Application Support` named like caches (`Cache`, `Code Cache`, `GPUCache`, …), found by name only | – |
 | `quicklook` | QuickLook thumbnail cache | ✓ |
 | `crashreports` | Crash & diagnostic reports | ✓ |
 | `mail` | Mail.app cache | – |
@@ -189,8 +201,8 @@ from the Categories table must be used; custom category names are not supported)
 
 Unless `--no-log` is passed, each run writes a JSON summary to
 `~/Library/Logs/clear_caches/clear_caches_<timestamp>.json` containing the
-timestamp, dry-run/to-trash flags, total entries/bytes reclaimed, and a
-per-category breakdown.
+timestamp, dry-run/to-trash flags, the applications that actually quit,
+total entries/bytes reclaimed, and a per-category breakdown.
 
 ## Safety notes
 

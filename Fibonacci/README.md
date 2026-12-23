@@ -49,6 +49,9 @@ python3 FibonacciUtils.py
 
 ### Generated files
 
+Both are written next to `FibonacciUtils.py`, whatever the current directory
+(an export file name you type yourself is used as given):
+
 - `fibonacci.log` - log of all operations
 - `fibonacci_sequence_*.txt` - exported sequences (optional)
 
@@ -259,12 +262,15 @@ Uses the matrix formula:
 
 ### 3. Membership test
 
-**Complexity:** O(1)  
+**Complexity:** O(1) arithmetic operations (exact integer square root)  
 **Used by:** `is_fibonacci()`
 
 Uses the property:
 
 - n ∈ Fibonacci ⟺ (5n² + 4 is a perfect square) ∨ (5n² - 4 is a perfect square)
+
+The square test uses the exact integer square root (`math.isqrt`), so it stays
+correct for numbers of any size.
 
 ## 📊 Code Analysis
 
@@ -403,18 +409,25 @@ Generates the first n Fibonacci numbers (0-indexed).
 #### `@lru_cache fibonacci_fast(n: int) -> int`
 
 Fast calculation using the matrix method O(log n) with memoization (0-indexed).
+Raises `FibonacciError` for negative n.
 
 #### `is_fibonacci(num: int) -> bool`
 
-Checks whether a number belongs to the sequence.
+Checks whether a number belongs to the sequence (exact for arbitrarily large integers).
 
 #### `print_fibonacci_info(n: int, zero_indexed: bool = True) -> None`
 
 Displays detailed information about F(n).
 
-#### `export_fibonacci_sequence(sequence: List[int], filename: Optional[str] = None) -> None`
+#### `export_fibonacci_sequence(sequence: List[int], filename: Optional[str] = None, start_index: int = 0) -> None`
 
-Exports the sequence to a text file with full statistics.
+Exports the sequence to a text file with full statistics. `start_index` is the
+index of the first element, so a single value F(6) is labelled `F(6)`.
+
+The interactive program lifts Python's 4300-digit limit for converting large
+integers to text (`sys.set_int_max_str_digits(0)`), so values such as F(25000)
+can be printed and exported. When using the functions as a library on values
+above that limit, do the same before formatting or exporting them.
 
 ### Exceptions
 
@@ -430,7 +443,7 @@ Raised for invalid arguments (negative n, etc.).
 | get_nth_fibonacci(n) | O(n) | Iterative |
 | generate_first_n_fibonacci(n) | O(n) | Builds a list |
 | fibonacci_fast(n) | O(log n) | Matrix + memoization, fastest |
-| is_fibonacci(num) | O(1) | Square test |
+| is_fibonacci(num) | O(log num) arithmetic | Exact integer square test |
 | export_fibonacci_sequence(seq) | O(n) | Writes to file |
 
 ## 📖 Applications of the Fibonacci Sequence
@@ -454,3 +467,10 @@ Free to use and modify.
 ---
 
 **💡 Fun fact:** In nature, Fibonacci spirals occur in sunflowers (34 and 55 spirals), pineapples (8, 13, 21), and galaxies!
+
+## Tests
+
+```bash
+cd Fibonacci
+python -m pytest  # requires pytest
+```
