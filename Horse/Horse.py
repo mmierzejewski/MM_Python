@@ -7,24 +7,24 @@ The problem is to find a sequence of knight moves that visits
 every square of the chessboard exactly once.
 """
 
-from typing import List, Tuple, Optional
-from dataclasses import dataclass, field
+from typing import Iterator, List, Tuple, Optional
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import logging
 import time
-import signal
 
 
-# Logging configuration
-log_file = Path(__file__).parent / 'knights_tour.log'
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(log_file, encoding='utf-8'),
-    ]
-)
+LOG_FILE = Path(__file__).resolve().parent / 'knights_tour.log'
+
+
+def setup_logging() -> None:
+    """Log to a file next to the script (called by main, not on import)."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        handlers=[logging.FileHandler(LOG_FILE, encoding='utf-8')],
+    )
 
 # Type aliases
 Board = List[List[int]]
@@ -87,12 +87,7 @@ class KnightsTour:
         self.stats = SolutionStats()
         self.start_time = 0.0
         self.timeout_limit = 300  # 5 minutes by default
-        
-        logging.info(f"Created solver for a {height}x{width} board")
-        self.stats = SolutionStats()
-        self.start_time = 0.0
-        self.timeout_limit = 300  # 5 minutes by default
-        
+
         logging.info(f"Created solver for a {height}x{width} board")
 
     def is_safe(self, x: int, y: int) -> bool:
@@ -147,46 +142,55 @@ class KnightsTour:
                 progress = (move_num / (self.height * self.width)) * 100
                 print(f"Progress: {move_num}/{self.height * self.width} ({progress:.1f}%)")
 
-    def solve_recursive(self, x: int, y: int, move_num: int, depth: int = 0) -> bool:
+    def search(self, start_x: int, start_y: int) -> bool:
         """
-        Recursive function that solves the problem using backtracking.
+        Backtracking search with an explicit stack instead of recursion, so the
+        board size is not limited by Python's recursion limit (~1000 frames).
 
-        Args:
-            x, y: Current position
-            move_num: Number of the current move
-            depth: Recursion depth (for statistics)
+        ``stack[i]`` iterates the remaining moves from ``path[i]``, ordered by
+        Warnsdorff's heuristic.
 
         Returns:
             True if a complete solution was found
-        """
-        # Check timeout
-        if time.time() - self.start_time > self.timeout_limit:
-            self.stats.timeout_occurred = True
-            logging.warning(f"Time limit exceeded ({self.timeout_limit}s)")
-            raise TimeoutError(f"Time limit of {self.timeout_limit}s exceeded")
-        
-        # Update statistics
-        self.stats.max_depth = max(self.stats.max_depth, depth)
-        self.stats.total_attempts += 1
-        
-        # Have we visited all squares?
-        if move_num == self.height * self.width + 1:
-            logging.info("Complete solution found!")
-            return True
 
-        # Get possible moves (sorted according to Warnsdorff)
-        for _, next_x, next_y in self.get_possible_moves(x, y):
-            # Make the move
+        Raises:
+            TimeoutError: When the time limit is exceeded
+        """
+        total_cells = self.height * self.width
+        path: List[Tuple[int, int]] = [(start_x, start_y)]
+        stack: List[Iterator[Tuple[int, int, int]]] = [
+            iter(self.get_possible_moves(start_x, start_y))
+        ]
+        self.stats.total_attempts += 1
+
+        while stack:
+            if time.time() - self.start_time > self.timeout_limit:
+                self.stats.timeout_occurred = True
+                logging.warning(f"Time limit exceeded ({self.timeout_limit}s)")
+                raise TimeoutError(f"Time limit of {self.timeout_limit}s exceeded")
+
+            next_move = next(stack[-1], None)
+            if next_move is None:
+                # Dead end: undo the move that led here (never the start square)
+                stack.pop()
+                if len(path) > 1:
+                    x, y = path.pop()
+                    self.board[x][y] = UNVISITED
+                    self.stats.backtracks += 1
+                continue
+
+            _, next_x, next_y = next_move
+            move_num = len(path) + 1
             self.board[next_x][next_y] = move_num
             self.update_best_state(move_num)
+            path.append((next_x, next_y))
+            self.stats.total_attempts += 1
+            self.stats.max_depth = max(self.stats.max_depth, len(path) - 1)
 
-            # Recurse
-            if self.solve_recursive(next_x, next_y, move_num + 1, depth + 1):
+            if move_num == total_cells:
+                logging.info("Complete solution found!")
                 return True
-
-            # Backtrack
-            self.board[next_x][next_y] = UNVISITED
-            self.stats.backtracks += 1
+            stack.append(iter(self.get_possible_moves(next_x, next_y)))
 
         return False
 
@@ -216,7 +220,7 @@ class KnightsTour:
 
         # Start solving
         try:
-            solution_found = self.solve_recursive(start_x, start_y, START_POSITION + 1, depth=0)
+            solution_found = self.search(start_x, start_y)
         except TimeoutError:
             solution_found = False
         
@@ -230,13 +234,17 @@ class KnightsTour:
         if board is None:
             board = self.best_state.board
 
+        # Wide enough for the largest move number (and "-1" for unvisited squares)
+        cell_width = max(2, len(str(self.height * self.width)))
+        inner_width = self.width * (cell_width + 1) + 1
+
         print(f"\nBoard {self.height}x{self.width}:")
-        print("┌" + "─" * (self.width * 3 + 1) + "┐")
+        print("┌" + "─" * inner_width + "┐")
 
         for row in board:
-            print("│ " + ' '.join(str(cell).rjust(2) for cell in row) + " │")
+            print("│ " + ' '.join(str(cell).rjust(cell_width) for cell in row) + " │")
 
-        print("└" + "─" * (self.width * 3 + 1) + "┘")
+        print("└" + "─" * inner_width + "┘")
 
     def print_result(self) -> None:
         """Displays the solution result."""
@@ -247,7 +255,7 @@ class KnightsTour:
             logging.info("Complete solution found")
         else:
             coverage = (self.best_state.moves_count / total_cells) * 100
-            print(f"\n✗ No complete solution found.")
+            print("\n✗ No complete solution found.")
             print(f"  Best result: {self.best_state.moves_count}/{total_cells} "
                   f"({coverage:.1f}% of the board)")
             logging.info(f"Partial solution: {self.best_state.moves_count}/{total_cells} ({coverage:.1f}%)")
@@ -260,7 +268,7 @@ class KnightsTour:
     
     def print_stats(self) -> None:
         """Displays solution statistics."""
-        print(f"\n📊 Statistics:")
+        print("\n📊 Statistics:")
         print(f"  Execution time: {self.stats.time_elapsed:.2f}s")
         print(f"  Number of attempts: {self.stats.total_attempts:,}")
         print(f"  Backtracks: {self.stats.backtracks:,}")
@@ -284,10 +292,10 @@ class KnightsTour:
         
         try:
             with open(filename, 'w', encoding='utf-8') as f:
-                f.write(f"Knight's Tour Solution\n")
+                f.write("Knight's Tour Solution\n")
                 f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
                 f.write(f"Board: {self.height}x{self.width}\n")
-                f.write(f"="*60 + "\n\n")
+                f.write("="*60 + "\n\n")
                 
                 # Board
                 total_cells = self.height * self.width
@@ -298,8 +306,9 @@ class KnightsTour:
                     f.write(f"✗ Partial solution: {self.best_state.moves_count}/{total_cells} ({coverage:.1f}%)\n\n")
                 
                 # Board visualization
+                cell_width = max(3, len(str(total_cells)))
                 for row in self.best_state.board:
-                    f.write(' '.join(str(cell).rjust(3) for cell in row) + '\n')
+                    f.write(' '.join(str(cell).rjust(cell_width) for cell in row) + '\n')
                 
                 # Statistics
                 f.write("\n" + "="*60 + "\n")
@@ -307,7 +316,7 @@ class KnightsTour:
                 f.write(f"Execution time: {self.stats.time_elapsed:.2f}s\n")
                 f.write(f"Number of attempts: {self.stats.total_attempts:,}\n")
                 f.write(f"Backtracks: {self.stats.backtracks:,}\n")
-                f.write(f"Maximum recursion depth: {self.stats.max_depth}\n")
+                f.write(f"Maximum search depth: {self.stats.max_depth}\n")
                 if self.stats.timeout_occurred:
                     f.write(f"Status: TIMEOUT after {self.timeout_limit}s\n")
             
@@ -364,6 +373,7 @@ def get_board_dimensions():
 
 def main():
     """Main program function."""
+    setup_logging()
     print("=== Knight's Tour Problem ===")
     logging.info("Started the Knight's Tour program")
 
