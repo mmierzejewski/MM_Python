@@ -10,6 +10,7 @@ Includes cookie authorization for private/restricted content.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import shutil
 import logging
@@ -30,7 +31,15 @@ except ImportError as e:
     sys.exit(1)
 
 
-MAX_FILENAME_LENGTH = 180  # Maximum filename length
+MAX_FILENAME_LENGTH = 180  # Maximum length of the title part of a file name, in bytes
+OUTPUT_TEMPLATE = f'%(title).{MAX_FILENAME_LENGTH}B.%(ext)s'
+LOG_FILE = Path(__file__).resolve().parent / 'yt-dlp-downloader.log'
+
+# Whole tokens of a format ID that name a language, e.g. "hls-audio-pol".
+LANGUAGE_TOKENS = {
+    'pl': {'pl', 'pol', 'polish', 'polski'},
+    'en': {'en', 'eng', 'english'},
+}
 
 
 class Quality(Enum):
@@ -193,6 +202,23 @@ def validate_url(url: str) -> bool:
         return False
 
 
+def format_id_tokens(format_id: str) -> set[str]:
+    """Splits a format ID into lowercase alphabetic tokens ("dash-audio_eng=128" -> dash, audio, eng)."""
+    return {token for token in re.split(r'[^a-z]+', format_id.lower()) if token}
+
+
+def guess_language(format_id: str) -> str:
+    """Guesses the language from whole tokens of a format ID ('und' if unknown).
+
+    Matching whole tokens avoids false hits such as "pl" in "sample" or
+    "en" in "length"."""
+    tokens = format_id_tokens(format_id)
+    for language, names in LANGUAGE_TOKENS.items():
+        if tokens & names:
+            return language
+    return 'und'
+
+
 def is_no_formats_error(error_message: str) -> bool:
     """Checks whether the error means there are no formats available at the source."""
     msg = (error_message or "").lower()
@@ -247,23 +273,18 @@ def get_audio_tracks(url: str, cookie_file: Optional[Path] = None) -> list[dict]
                 ext = fmt.get('ext', 'unknown')
                 abr = fmt.get('abr', 0) or 0
 
-                lang = fmt.get('language', '')
+                lang = fmt.get('language') or ''
                 if not lang or lang == 'und':
-                    format_lower = format_id.lower()
-                    if 'pol' in format_lower or 'pl' in format_lower:
-                        lang = 'pl'
-                    elif 'eng' in format_lower or 'en' in format_lower:
-                        lang = 'en'
-                    else:
-                        lang = 'und'
+                    lang = guess_language(format_id)
 
+                tokens = format_id_tokens(format_id)
                 display_name = format_note
                 if not display_name or display_name in ['DASH audio', 'audio only', 'm4a_dash']:
                     if 'audiodeskrypcja' in format_id.lower():
                         display_name = 'Audio description'
-                    elif 'polski' in format_id.lower():
+                    elif 'polski' in tokens:
                         display_name = 'Polish'
-                    elif 'english' in format_id.lower() or 'eng' in format_id.lower():
+                    elif tokens & {'english', 'eng'}:
                         display_name = 'English'
                     else:
                         lang_map = {
@@ -377,7 +398,7 @@ def download_video(
 
     ydl_opts = {
         'format': quality.value,
-        'outtmpl': str(output_path / '%(title).180B.%(ext)s'),
+        'outtmpl': str(output_path / OUTPUT_TEMPLATE),
         'progress_hooks': [progress.hook],
         'noplaylist': True,
         'quiet': True,
@@ -401,7 +422,7 @@ def download_video(
             'preferredcodec': 'mp3',
             'preferredquality': '192',
         }]
-        ydl_opts['outtmpl'] = str(output_path / '%(title).180B.%(ext)s')
+        ydl_opts['outtmpl'] = str(output_path / OUTPUT_TEMPLATE)
     else:
         ydl_opts['merge_output_format'] = 'mp4'
         ydl_opts['postprocessors'] = [{
@@ -498,12 +519,11 @@ def download_batch(
 
 def setup_logging() -> None:
     """Configures logging (once at startup)."""
-    log_file = Path.cwd() / 'yt-dlp-downloader.log'
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s - %(levelname)s - %(message)s',
         handlers=[
-            logging.FileHandler(log_file, encoding='utf-8'),
+            logging.FileHandler(LOG_FILE, encoding='utf-8'),
             logging.StreamHandler(sys.stdout) if os.getenv('DEBUG') else logging.NullHandler()
         ]
     )

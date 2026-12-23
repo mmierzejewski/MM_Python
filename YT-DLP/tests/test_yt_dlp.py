@@ -110,3 +110,24 @@ def test_validate_cookie_file_accepts_httponly_cookie(tmp_path):
     )
 
     assert video_downloader.validate_cookie_file(cookie_file) is True
+
+@pytest.mark.parametrize(
+    ('format_id', 'expected'),
+    [
+        ('hls-audio-pol', 'pl'),
+        ('dash-audio_pl=128000', 'pl'),
+        ('audio-Polski', 'pl'),
+        ('dash-audio_eng=128000', 'en'),
+        ('hls-English-160', 'en'),
+        ('sample-audio', 'und'),      # "pl" inside "sample"
+        ('length-hls-128', 'und'),    # "en" inside "length"
+        ('hls-gen-audio', 'und'),     # "en" inside "gen"
+        ('140', 'und'),
+    ],
+)
+def test_guess_language_matches_whole_tokens(format_id, expected):
+    assert video_downloader.guess_language(format_id) == expected
+
+
+def test_output_template_uses_max_filename_length():
+    assert f'.{video_downloader.MAX_FILENAME_LENGTH}B' in video_downloader.OUTPUT_TEMPLATE

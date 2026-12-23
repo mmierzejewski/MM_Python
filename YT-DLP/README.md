@@ -231,7 +231,7 @@ Full list: <https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md>
 
 ## 📝 Logging
 
-All downloads are logged to `yt-dlp-downloader.log` in the current directory.
+All downloads are logged to `yt-dlp-downloader.log` next to `yt-dlp.py`, whatever the current directory.
 
 Enable debug mode:
 
@@ -241,7 +241,7 @@ DEBUG=1 python yt-dlp.py
 
 ## 🧪 Tests
 
-Install the project dependencies, including `pytest`, with `pip install -r requirements.txt`. Run the test suite from the project directory:
+Install the project and test dependencies with `pip install -r requirements-dev.txt`. Run the test suite from the project directory:
 
 ```bash
 python -m pytest -q
