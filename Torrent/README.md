@@ -54,8 +54,8 @@ Additional options:
 
 - `--listen-port 6881` - BitTorrent client listen port
 - `--listen-port-end 6891` - end of the BitTorrent and DHT port range
-- `--rpc-port 0` - aria2 RPC port exposed on host interfaces; defaults to a random free port
-- `--listen-address 0.0.0.0` - RPC listen scope: `0.0.0.0`, `localhost`, or `127.0.0.1`
+- `--rpc-port 0` - aria2 RPC port; defaults to a random free port
+- `--listen-address localhost` - RPC listen scope: `localhost` (default), `127.0.0.1`, or `0.0.0.0`
 - `--local-only` - shortcut for `--listen-address localhost`
 - `--public-rpc` - shortcut for `--listen-address 0.0.0.0`
 - `--timeout 120` - maximum time to wait for metadata
@@ -79,14 +79,22 @@ magnet:?xt=urn:btih:...
 
 The script does not bypass any protections and should only be used to download content you have the rights to.
 
-The script runs `aria2c` in RPC mode on a host port and shuts it down once the work is finished.
-RPC is protected with a random `rpc-secret`, but the port remains exposed on host interfaces.
+The script runs `aria2c` in RPC mode on a local port and shuts it down once the work is finished.
+By default RPC listens only on this machine (`localhost`); the script itself never needs more.
+RPC is protected with a random `rpc-secret`, which is passed to `aria2c` in a private (`0600`) temporary config file rather than on the command line, so other local users cannot read it from `ps`.
 BitTorrent and DHT ports use the `6881-6891` range by default, which can be changed via `--listen-port` and `--listen-port-end`.
-If you want to restrict RPC to this machine only, use `--local-only`.
-If you want to explicitly expose RPC on host interfaces, use `--public-rpc`.
+`--local-only` keeps the default explicitly.
+If you really need to expose RPC on all host interfaces, use `--public-rpc` — anyone who obtains the secret can then make aria2 write files anywhere your user can.
 The `--local-only` and `--public-rpc` flags cannot be combined in a single run.
 The `--listen-address` option only controls RPC exposure: `localhost` restricts RPC to this machine, while `0.0.0.0` exposes RPC on host interfaces. `aria2c` does not offer an equivalent option for binding IPv4 BitTorrent to a specific address.
 If you don't provide `--rpc-port`, the script automatically picks a random free RPC port on the host. An explicitly provided `--rpc-port` causes a hard failure on conflict.
 The overwrite confirmation is asked in both the no-argument flow and `--interactive` mode.
 
 While running, the script writes logs to the `torrent_downloader.log` file in the current directory, unless you provide a different path via `--log-file`.
+
+## Tests
+
+```bash
+cd Torrent
+python -m pytest  # requires pytest
+```
