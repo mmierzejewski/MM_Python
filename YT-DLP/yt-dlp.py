@@ -33,7 +33,9 @@ except ImportError as e:
 
 MAX_FILENAME_LENGTH = 180  # Maximum length of the title part of a file name, in bytes
 OUTPUT_TEMPLATE = f'%(title).{MAX_FILENAME_LENGTH}B.%(ext)s'
-LOG_FILE = Path(__file__).resolve().parent / 'yt-dlp-downloader.log'
+# In a PyInstaller build __file__ points to a temp dir, so use the executable's location.
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
+LOG_FILE = APP_DIR / 'yt-dlp-downloader.log'
 
 # Whole tokens of a format ID that name a language, e.g. "hls-audio-pol".
 LANGUAGE_TOKENS = {
@@ -134,7 +136,7 @@ def find_cookie_file() -> Optional[Path]:
     """
     possible_locations = [
         Path.cwd() / 'cookies.txt',
-        Path(__file__).parent / 'cookies.txt',
+        APP_DIR / 'cookies.txt',
         Path.home() / 'cookies.txt',
         Path.home() / 'WORK' / 'cookies.txt',
         Path.home() / 'Downloads' / 'cookies.txt',
