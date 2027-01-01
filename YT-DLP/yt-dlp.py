@@ -15,6 +15,7 @@ import re
 import sys
 import shutil
 import logging
+import multiprocessing
 import time
 from pathlib import Path
 from typing import Optional
@@ -775,6 +776,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # tqdm starts a multiprocessing helper process. In the PyInstaller build that runs this
+    # executable again, and without this call it would open a second copy of the program.
+    multiprocessing.freeze_support()
     try:
         sys.exit(main())
     except KeyboardInterrupt:
