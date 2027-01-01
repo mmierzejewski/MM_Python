@@ -1,5 +1,8 @@
-# Video downloader core
-yt-dlp
+# Video downloader core ([default] includes yt-dlp-ejs, needed for full YouTube support)
+yt-dlp[default]
 
 # Progress bar for downloads
 tqdm
+
+# Tests
+pytest

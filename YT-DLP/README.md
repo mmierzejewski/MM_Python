@@ -19,8 +19,9 @@ Universal video downloader using yt-dlp, supporting YouTube, TikTok, Vimeo, Face
 
 ## 📋 Requirements
 
-- Python 3.8+
+- Python 3.11+
 - ffmpeg (required for format conversion)
+- [Deno](https://deno.land) (JavaScript runtime, needed for full YouTube support; macOS: `brew install deno`)
 
 ## 🚀 Installation
 
@@ -33,7 +34,7 @@ pip install -r requirements.txt
 Or manually:
 
 ```bash
-pip install yt-dlp tqdm
+pip install "yt-dlp[default]" tqdm
 ```
 
 ### 2. Install ffmpeg
@@ -70,7 +71,7 @@ python yt-dlp.py
 ### Interactive prompts
 
 1. **Cookie file (optional):** Automatically detected, or provide your own path
-2. **Enter URL(s):** Paste video URLs (one per line, empty line to finish)
+2. **Enter URL(s):** Paste video URLs (one per line, empty line to finish; an empty first line opens the menu)
 3. **Audio track selection:** For each URL, the program will detect and display the available audio tracks with their parameters:
    - Format ID (e.g. f6-a1-x3, f7-a2-x3)
    - Extension (m4a, m3u8)
@@ -78,7 +79,8 @@ python yt-dlp.py
    - Bitrate (kbps)
    - Language
    - Type (DASH audio, HLS, etc.)
-   - Audio description marker (if present)
+
+   Press Enter to take the first track. Audio description tracks are hidden.
 4. **Output directory:** Choose where to save the files
 
 **Note:** The interactive program downloads video only and always uses the BEST available video quality. There is currently no interactive option for audio-only downloads or lower quality levels.
@@ -146,7 +148,7 @@ python yt-dlp.py
 - Detailed technical parameters (format_id, bitrate, size)
 - Audio description filtering (not displayed automatically)
 - Individual selection for each URL in batch mode
-- Sorted by bitrate (best at the top)
+- Original language first, then sorted by bitrate (Enter selects the first track)
 
 ### Batch download with different audio tracks
 
@@ -205,7 +207,7 @@ yt-dlp --cookies-from-browser chrome --cookies cookies.txt --skip-download "http
 - Working directory: `~/WORK/cookies.txt`
 - Downloads: `~/Downloads/cookies.txt`
 
-Cookie files must use the Netscape format: a recognized Netscape header or valid tab-separated cookie rows. `HttpOnly` cookies are supported. Files that do not match this structure are ignored.
+Cookie files must use the Netscape format: a recognized Netscape header or valid tab-separated cookie rows. `HttpOnly` cookies are supported. Files that do not match this structure are ignored. The program only reads your cookie file and never modifies it.
 
 #### Example with cookies
 
@@ -229,9 +231,16 @@ YouTube, TikTok, Vimeo, Facebook, Instagram, Twitter, Twitch, Dailymotion, Reddi
 
 Full list: <https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md>
 
+## 📃 Playlists
+
+- A video link that also contains a playlist (`watch?v=...&list=...`) downloads only that video.
+- For a playlist link, the program shows the number of items and asks before adding them all. Every item uses the default audio track, and one failed item does not stop the others.
+
 ## 📝 Logging
 
-All downloads are logged to `yt-dlp-downloader.log` next to `yt-dlp.py`, whatever the current directory.
+All downloads are logged to `yt-dlp-downloader.log` next to `yt-dlp.py`, whatever the current directory. The standalone build (`build.sh`, `run.command`) writes it next to the executable, in `dist/`.
+
+Warnings from yt-dlp (e.g. missing YouTube formats) are written there too.
 
 Enable debug mode:
 
@@ -241,7 +250,7 @@ DEBUG=1 python yt-dlp.py
 
 ## 🧪 Tests
 
-Install the project and test dependencies with `pip install -r requirements-dev.txt`. Run the test suite from the project directory:
+Everything needed is in `requirements.txt`. Run the test suite from the project directory:
 
 ```bash
 python -m pytest -q
@@ -266,9 +275,9 @@ For each URL the script:
    - `language` - language code [pl], [en], etc.
    - `type` - technology (DASH audio, HLS, etc.)
 3. **Filters** audio description (does not display these tracks)
-4. **Sorts** by bitrate (best quality at the top)
+4. **Sorts** with the original language first (if the site reports it), then by bitrate
 
-The user selects a specific audio track for each video.
+The user selects a specific audio track for each video. If the site offers no separate video stream (only video with built-in sound), there is nothing to choose and the default format is used.
 
 ### Example of track display
 
@@ -288,7 +297,7 @@ Install ffmpeg using the instructions above.
 ### "Import error: yt_dlp"
 
 ```bash
-pip install yt-dlp tqdm
+pip install "yt-dlp[default]" tqdm
 ```
 
 ### "Download error: HTTP Error 403" or "Private video"
@@ -321,7 +330,7 @@ yt-dlp --cookies-from-browser firefox --cookies cookies.txt --skip-download "htt
 
 ### Long filenames
 
-Filenames are automatically shortened to 180 characters for compatibility.
+Files are named `Title [video ID].ext`, so videos with the same title do not collide. The title part is automatically shortened to 180 bytes for compatibility.
 
 ### Audio track doesn't download correctly
 
