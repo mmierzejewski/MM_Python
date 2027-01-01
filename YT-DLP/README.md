@@ -309,6 +309,16 @@ The video requires authentication. Solutions:
 3. Run the script and confirm using cookies
 4. Make sure you are logged in on the site while exporting cookies
 
+### "Sign in to confirm you're not a bot"
+
+YouTube wants a logged-in session. The program prints step-by-step instructions (in Polish), and warns beforehand if the cookie file has no valid YouTube login:
+
+1. Log in to YouTube in a private/incognito window, then open `https://www.youtube.com/robots.txt` in the same tab
+2. Export the `youtube.com` cookies and close the private window right away, so that YouTube does not rotate them
+3. Save them as `cookies.txt` and agree to use the cookie file
+
+Without logging in, try turning off the VPN, using another network, or waiting a few hours. Downloading through an account carries a risk of it being blocked.
+
 ### The cookie file doesn't work
 
 - Check that the file uses Netscape format, with a recognized header or valid seven-column, tab-separated cookie rows

@@ -268,3 +268,62 @@ def test_menu_asks_again_after_invalid_choice(monkeypatch, tmp_path):
 
     assert video_downloader.main() == 1
     assert len(rounds) == 1
+
+
+def write_cookies(path, *cookies):
+    rows = [f'{domain}\tTRUE\t/\tTRUE\t{expiry}\t{name}\tvalue\n' for domain, expiry, name in cookies]
+    path.write_text('# Netscape HTTP Cookie File\n' + ''.join(rows), encoding='utf-8')
+    return path
+
+
+@pytest.mark.parametrize(
+    ('cookies', 'expected'),
+    [
+        ([('.youtube.com', 4102444800, 'LOGIN_INFO'), ('.youtube.com', 4102444800, 'SAPISID')], True),
+        ([('#HttpOnly_.youtube.com', 0, 'LOGIN_INFO'), ('.youtube.com', '', '__Secure-3PAPISID')], True),
+        ([('.youtube.com', 1000, 'LOGIN_INFO'), ('.youtube.com', 4102444800, 'SAPISID')], False),
+        ([('.google.com', 4102444800, 'LOGIN_INFO'), ('.google.com', 4102444800, 'SAPISID')], False),
+        ([('.youtube.com', 0, 'PREF')], False),
+    ],
+)
+def test_has_youtube_login(tmp_path, cookies, expected):
+    assert video_downloader.has_youtube_login(write_cookies(tmp_path / 'cookies.txt', *cookies)) is expected
+
+
+@pytest.mark.parametrize(
+    ('url', 'expected'),
+    [
+        ('https://www.youtube.com/watch?v=x', True),
+        ('https://youtu.be/x', True),
+        ('https://vod.tvp.pl/x', False),
+        ('https://notyoutube.com/x', False),
+    ],
+)
+def test_is_youtube_url(url, expected):
+    assert video_downloader.is_youtube_url(url) is expected
+
+
+@pytest.mark.parametrize(('host', 'warnings'), [('www.youtube.com', 1), ('vod.tvp.pl', 0)])
+def test_missing_youtube_login_warning(monkeypatch, tmp_path, capsys, host, warnings):
+    cookie_file = write_cookies(tmp_path / 'cookies.txt', ('.youtube.com', 0, 'PREF'))
+    answers = iter([f'https://{host}/1', f'https://{host}/2', ''])
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(answers))
+    monkeypatch.setattr(video_downloader, 'fetch_info', lambda *args: {})
+    monkeypatch.setattr(video_downloader, 'download_video', lambda *args: True)
+
+    video_downloader.run_download_round(cookie_file, True, tmp_path)
+
+    assert capsys.readouterr().out.count('nie zawiera ważnego logowania') == warnings
+
+
+def test_bot_check_shows_polish_guidance(monkeypatch, tmp_path, capsys):
+    class FakeYoutubeDL(video_downloader.YoutubeDL):
+        def extract_info(self, url, download=False):
+            raise RuntimeError('[youtube] x: Sign in to confirm you\u2019re not a bot.')
+
+    monkeypatch.setattr(video_downloader, 'YoutubeDL', FakeYoutubeDL)
+
+    assert video_downloader.download_video('https://youtu.be/x', tmp_path) is False
+    output = capsys.readouterr().out
+    assert 'YouTube żąda zalogowania' in output
+    assert 'bez pliku cookies' in output

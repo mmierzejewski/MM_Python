@@ -15,6 +15,7 @@ import re
 import sys
 import shutil
 import logging
+import time
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -45,6 +46,9 @@ LANGUAGE_TOKENS = {
     'en': {'en', 'eng', 'english'},
 }
 
+
+# YouTube treats a session as logged in when it has LOGIN_INFO and one of the SAPISID cookies.
+YOUTUBE_SAPISID_COOKIES = {'SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID'}
 
 # Substrings of a format ID, note or language that mark audio description for the blind.
 AUDIO_DESCRIPTION_MARKERS = (
@@ -190,6 +194,25 @@ def validate_cookie_file(cookie_path: Path) -> bool:
         return False
 
 
+def has_youtube_login(cookie_file: Path) -> bool:
+    """Checks whether a valid cookie file contains unexpired YouTube login cookies."""
+    names = set()
+    for line in cookie_file.read_text(encoding='utf-8').splitlines():
+        fields = line.removeprefix('#HttpOnly_').split('\t')
+        if len(fields) != 7 or fields[0].lstrip('.') not in ('youtube.com', 'www.youtube.com'):
+            continue
+        expiry = int(fields[4] or 0)  # 0 = session cookie
+        if expiry == 0 or expiry > time.time():
+            names.add(fields[5])
+    return 'LOGIN_INFO' in names and bool(names & YOUTUBE_SAPISID_COOKIES)
+
+
+def is_youtube_url(url: str) -> bool:
+    """Checks whether a URL points to YouTube."""
+    host = urlparse(url).hostname or ''
+    return any(host == domain or host.endswith('.' + domain) for domain in ('youtube.com', 'youtu.be'))
+
+
 def validate_url(url: str) -> bool:
     """
     Validates whether a string is a valid URL.
@@ -226,6 +249,31 @@ def is_no_formats_error(error_message: str) -> bool:
     """Checks whether the error means there are no formats available at the source."""
     msg = (error_message or "").lower()
     return 'no video formats found' in msg
+
+
+def is_bot_check_error(error_message: str) -> bool:
+    """Checks whether YouTube demands a login to confirm the user is not a bot."""
+    return 'not a bot' in (error_message or "").lower()
+
+
+def print_bot_check_guidance(cookie_file: Optional[Path] = None) -> None:
+    """Displays guidance (in Polish) for the YouTube bot check."""
+    print("\n🤖 YouTube żąda zalogowania, aby potwierdzić, że nie jesteś botem.")
+    if not cookie_file:
+        print("   Pobieranie odbywało się bez pliku cookies.")
+    elif not has_youtube_login(cookie_file):
+        print(f"   W pliku {cookie_file} nie ma ważnych cookies logowania do YouTube.")
+    else:
+        print("   Cookies logowania są w pliku, ale YouTube ich nie przyjął - wyeksportuj je ponownie.")
+    print("\n   Co możesz zrobić:")
+    print("   1) Otwórz okno incognito, zaloguj się na YouTube i w tej samej karcie")
+    print("      wejdź na https://www.youtube.com/robots.txt")
+    print("   2) Wyeksportuj cookies dla youtube.com rozszerzeniem przeglądarki (format Netscape)")
+    print("      i od razu zamknij okno incognito")
+    print(f"   3) Zapisz plik jako: {cookie_file or APP_DIR / 'cookies.txt'}")
+    print("   4) W menu wybierz 3 (Change settings) i zgódź się na użycie cookies")
+    print("\n   Bez logowania: wyłącz VPN, zmień sieć albo spróbuj ponownie za kilka godzin.")
+    print("   Uwaga: pobieranie przez zalogowane konto może skończyć się jego blokadą.")
 
 
 def print_no_formats_guidance(url: str) -> None:
@@ -498,6 +546,8 @@ def download_video(
         error_msg = str(e)
         if is_no_formats_error(error_msg):
             print_no_formats_guidance(url)
+        elif is_bot_check_error(error_msg):
+            print_bot_check_guidance(cookie_file)
         else:
             print(f"\n❌ Download error: {error_msg}")
         logging.error(f"Download failed for {url}: {error_msg}")
@@ -616,6 +666,7 @@ def run_download_round(cookie_file: Optional[Path], use_cookies: bool, output_pa
 
     url_audio_pairs: list[tuple[str, Optional[str]]] = []
     url_count = 0
+    login_warning_shown = False
 
     while True:
         url_count += 1
@@ -631,6 +682,15 @@ def run_download_round(cookie_file: Optional[Path], use_cookies: bool, output_pa
             print("   ⚠️  Invalid URL, try again...")
             url_count -= 1
             continue
+
+        if (
+            use_cookies and cookie_file and not login_warning_shown
+            and is_youtube_url(url) and validate_cookie_file(cookie_file) and not has_youtube_login(cookie_file)
+        ):
+            print("   ⚠️  Plik cookies nie zawiera ważnego logowania do YouTube (brak lub wygasło).")
+            print("      Filmy prywatne i z ograniczeniami mogą się nie pobrać.")
+            logging.warning(f"No valid YouTube login in the cookie file: {cookie_file}")
+            login_warning_shown = True
 
         print("🔍 Checking the URL...")
         info = fetch_info(url, cookie_file if use_cookies else None) or {}
