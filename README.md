@@ -80,6 +80,19 @@ If one source fails, the script continues with the next one, prints a summary at
 
 While downloading, a progress bar shows the percentage, size, speed, estimated time left (ETA), and peers. In a narrow terminal the less important fields are hidden so that the line does not wrap. When the output is not a terminal, the same data is printed without the bar.
 
+## Standalone program
+
+`build.sh` builds a single executable with PyInstaller, so Python is not needed to run it. `aria2` still has to be installed (`brew install aria2`).
+
+```bash
+./build.sh      # creates dist/torrent-downloader
+./run.command   # starts it; you can also double-click the file in Finder
+```
+
+The build uses its own virtual environment in `.build-venv/`. Run `./build.sh` again after changing the script.
+
+`run.command` accepts the same options as the script, e.g. `./run.command /path/to/file.torrent`. Without arguments it starts the prompts, and the project directory is the default destination and the place for the log file. With arguments the current directory is used.
+
 ## Notes
 
 The script does not bypass any protections and should only be used to download content you have the rights to.
