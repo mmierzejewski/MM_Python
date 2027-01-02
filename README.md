@@ -474,7 +474,7 @@ This project is part of the MM_Python repository.
 
 Project: MM_Python  
 Repository: mmierzejewski/MM_Python  
-Branch: developer
+Branch: Horse
 
 ---
 
