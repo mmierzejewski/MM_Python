@@ -23,14 +23,26 @@ BMI/*.log
 BMI/bmi_result_*.txt
 BMI/bmi_calculator.log
 
-# YT-DLP Downloads & Logs
-YT-DLP/*.log
-YT-DLP/*.mp4
-YT-DLP/*.mp3
-YT-DLP/*.webm
-YT-DLP/*.mkv
-YT-DLP/cookies.txt
-YT-DLP/yt-dlp-downloader.log
+# YT-DLP: downloads, builds, cookies (NEVER commit real cookies!)
+.Python
+.build-venv/
+build/
+dist/
+*.spec
+*.mp4
+*.mp3
+*.webm
+*.mkv
+*.avi
+*.mov
+*.flv
+*.wmv
+*.m4a
+*.wav
+*.flac
+cookies.txt
+*cookies*.txt
+!cookies.txt.example
 
 # PITAGORAS exports
 PITAGORAS/primes_*.txt
