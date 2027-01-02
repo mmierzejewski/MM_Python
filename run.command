@@ -5,7 +5,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$SCRIPT_DIR/dist/yt-dlp-downloader"
 
-# Project dir as cwd, so cookies.txt here is found and is the default output directory.
+# Project dir as cwd, so cookies.txt here is found.
 cd "$SCRIPT_DIR"
 
 if [[ ! -x "$APP" ]]; then

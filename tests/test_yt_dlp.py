@@ -327,3 +327,11 @@ def test_bot_check_shows_polish_guidance(monkeypatch, tmp_path, capsys):
     output = capsys.readouterr().out
     assert 'YouTube żąda zalogowania' in output
     assert 'bez pliku cookies' in output
+
+
+@pytest.mark.parametrize('answers', [[''], ['/nonexistent/directory', 'n']])
+def test_default_output_directory_is_work_in_home(monkeypatch, answers):
+    replies = iter(answers)
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(replies))
+
+    assert video_downloader.get_output_directory() == Path.home() / 'WORK'

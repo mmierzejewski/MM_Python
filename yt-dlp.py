@@ -40,6 +40,7 @@ OUTPUT_TEMPLATE = f'%(title).{MAX_FILENAME_LENGTH}B [%(id)s].%(ext)s'
 # In a PyInstaller build __file__ points to a temp dir, so use the executable's location.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
 LOG_FILE = APP_DIR / 'yt-dlp-downloader.log'
+DEFAULT_OUTPUT_DIR = Path.home() / 'WORK'
 
 # Whole tokens of a format ID that name a language, e.g. "hls-audio-pol".
 LANGUAGE_TOKENS = {
@@ -560,11 +561,9 @@ def download_video(
 
 
 def get_output_directory() -> Path:
-    """Gets the output directory from the user, or uses the current directory."""
-    current_dir = Path.cwd()
-
-    print(f"📂 Output directory [default: {current_dir}]:")
-    user_input = input("   (press Enter to use the current directory): ").strip()
+    """Gets the output directory from the user, or uses the default one."""
+    print(f"📂 Output directory [default: {DEFAULT_OUTPUT_DIR}]:")
+    user_input = input("   (press Enter to use the default directory): ").strip()
 
     if user_input:
         path = Path(user_input).expanduser().resolve()
@@ -572,11 +571,11 @@ def get_output_directory() -> Path:
             print(f"⚠️  Directory does not exist: {path}")
             create = input("   Create the directory? (Y/N): ").strip().lower()
             if create not in ['t', 'tak', 'y', 'yes']:
-                print("Using the current directory.")
-                return current_dir
+                print(f"Using the default directory: {DEFAULT_OUTPUT_DIR}")
+                return DEFAULT_OUTPUT_DIR
         return path
 
-    return current_dir
+    return DEFAULT_OUTPUT_DIR
 
 
 def download_batch(

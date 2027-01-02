@@ -81,7 +81,7 @@ python yt-dlp.py
    - Type (DASH audio, HLS, etc.)
 
    Press Enter to take the first track. Audio description tracks are hidden.
-4. **Output directory:** Choose where to save the files
+4. **Output directory:** Choose where to save the files (default: `~/WORK`, created if missing)
 
 **Note:** The interactive program downloads video only and always uses the BEST available video quality. There is currently no interactive option for audio-only downloads or lower quality levels.
 
@@ -96,7 +96,7 @@ python yt-dlp.py
 
 # Press Enter (finish)
 
-# Press Enter (current directory)
+# Press Enter (default directory: ~/WORK)
 
 ```
 
