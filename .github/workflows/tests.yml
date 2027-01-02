@@ -17,7 +17,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ruff pytest -r Courses/BIKE/requirements.txt
+          python -m pip install ruff pytest -r BIKE/requirements.txt
 
       - name: Lint
         run: ruff check .
