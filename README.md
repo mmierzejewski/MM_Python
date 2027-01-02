@@ -30,6 +30,23 @@ python torrent_downloader.py "magnet:?xt=urn:btih:..."
 python torrent_downloader.py /path/to/file.torrent
 ```
 
+Directory with `.torrent` files:
+
+```bash
+python torrent_downloader.py /path/to/directory
+```
+
+The script lists the `.torrent` files in that directory (subdirectories are not searched) and asks which ones to download:
+
+```text
+   1) first.torrent
+   2) second.torrent
+   3) third.torrent
+   Select files (e.g. 1, 1-3 or 1,3; a = all; Enter = none): 1-2
+```
+
+Numbers and ranges can be combined, e.g. `1,3-5`. A directory can also be entered as a source in the prompts, but not in a batch file.
+
 Text file with multiple entries:
 
 ```bash

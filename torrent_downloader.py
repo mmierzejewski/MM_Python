@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import math
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -49,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "source",
         nargs="?",
-        help="Magnet link or path to a .torrent file",
+        help="Magnet link, path to a .torrent file, or a directory to choose .torrent files from",
     )
     parser.add_argument(
         "-o",
@@ -217,17 +218,85 @@ def get_output_directory(default_output: str = DEFAULT_OUTPUT_DIR) -> str:
     return str(output_path)
 
 
+def find_torrent_files(directory: Path) -> list[Path]:
+    """Return the .torrent files directly in the directory, without hidden ones."""
+    return sorted(
+        (
+            path
+            for path in directory.iterdir()
+            if path.suffix.lower() == ".torrent" and not path.name.startswith(".") and path.is_file()
+        ),
+        key=lambda path: path.name.casefold(),
+    )
+
+
+def parse_selection(text: str, count: int) -> list[int]:
+    """Turn "2", "1-3" or "1,3-4" into unique numbers between 1 and count, in the given order."""
+    if text.strip().lower() in {"a", "all"}:
+        return list(range(1, count + 1))
+
+    selected: list[int] = []
+    for part in re.sub(r"\s*-\s*", "-", text).replace(",", " ").split():
+        match = re.fullmatch(r"([0-9]+)(?:-([0-9]+))?", part)
+        if match is None:
+            raise ValueError(f"Invalid selection: {part}")
+        start = int(match[1])
+        end = int(match[2] or start)
+        if not 1 <= start <= end <= count:
+            raise ValueError(f"Selection out of range 1-{count}: {part}")
+        selected.extend(range(start, end + 1))
+    return list(dict.fromkeys(selected))
+
+
+def select_torrent_files(directory: Path) -> list[str]:
+    """List the .torrent files in the directory and ask which ones to download."""
+    try:
+        files = find_torrent_files(directory)
+    except OSError as error:
+        logging.error("Cannot read directory %s: %s", directory, error)
+        print(f"   Cannot read directory: {error}")
+        return []
+    if not files:
+        print(f"   No .torrent files in: {directory}")
+        return []
+
+    print(f"   Torrent files in {directory}:")
+    width = len(str(len(files)))
+    for number, path in enumerate(files, start=1):
+        print(f"   {number:>{width}}) {path.name}")
+
+    while True:
+        try:
+            answer = input("   Select files (e.g. 1, 1-3 or 1,3; a = all; Enter = none): ").strip()
+        except EOFError:
+            print()
+            return []
+        try:
+            numbers = parse_selection(answer, len(files))
+        except ValueError as error:
+            print(f"   {error}")
+            continue
+        logging.info("Selected %d of %d torrent files in %s", len(numbers), len(files), directory)
+        return [str(files[number - 1]) for number in numbers]
+
+
+def expand_source(source: str) -> list[str]:
+    """Replace a directory with the .torrent files chosen from it."""
+    if source.startswith("magnet:"):
+        return [source]
+    directory = Path(source).expanduser()
+    return select_torrent_files(directory.resolve()) if directory.is_dir() else [source]
+
+
 def collect_interactive_sources() -> list[str]:
-    print("Enter magnet links or paths to .torrent files.")
+    print("Enter magnet links, paths to .torrent files, or a directory to choose files from.")
     print("Enter one entry per line; an empty line finishes.")
 
     entries: list[str] = []
-    entry_count = 0
 
     while True:
-        entry_count += 1
         try:
-            source = input(f"   Source #{entry_count}: ").strip()
+            source = input(f"   Source #{len(entries) + 1}: ").strip()
         except EOFError:
             print()
             if entries:
@@ -238,10 +307,10 @@ def collect_interactive_sources() -> list[str]:
             if entries:
                 break
             print("   Enter at least one source")
-            entry_count -= 1
             continue
-        entries.append(source)
-        if len(entries) == 1:
+        is_first = not entries
+        entries.extend(expand_source(source))
+        if is_first and entries:
             print("   (press Enter to finish or provide another source)")
 
     return entries
@@ -279,7 +348,7 @@ def resolve_sources(args: argparse.Namespace) -> list[str]:
     sources: list[str] = list(getattr(args, "interactive_sources", None) or [])
 
     if args.source:
-        sources.append(args.source)
+        sources.extend(expand_source(args.source))
 
     if args.batch_file:
         batch_path = Path(args.batch_file).expanduser().resolve()
@@ -732,7 +801,12 @@ def main() -> None:
             raise SystemExit(2) from error
 
     args.listen_port, args.listen_port_end = resolve_listen_ports(args.listen_port, args.listen_port_end)
-    sources = resolve_sources(args)
+    try:
+        sources = resolve_sources(args)
+    except KeyboardInterrupt:
+        logging.info("Source selection interrupted by the user")
+        print("\nInterrupted.")
+        raise SystemExit(130) from None
 
     ensure_aria2()
 

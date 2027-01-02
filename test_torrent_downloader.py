@@ -191,6 +191,47 @@ class TorrentDownloaderTests(unittest.TestCase):
         with patch("builtins.input", return_value=""), patch("builtins.print"):
             self.assertEqual(td.get_output_directory(), str(Path(expected).resolve()))
 
+    def test_parse_selection(self) -> None:
+        cases = {
+            "1": [1], "1-2": [1, 2], "1-3": [1, 2, 3], "2": [2], "2-3": [2, 3], "3": [3],
+            "1,3": [1, 3], "1 3": [1, 3], "3, 1 - 2": [3, 1, 2], "1-2,2-3": [1, 2, 3],
+            "a": [1, 2, 3], "": [],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(td.parse_selection(text, 3), expected)
+        for text in ("0", "4", "1-4", "3-1", "x", "1-", "-1", "1-2-3"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                td.parse_selection(text, 3)
+
+    def test_directory_source_offers_its_torrent_files(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name).resolve()
+            for file_name in ("b.torrent", "a.torrent", "C.TORRENT", "notes.txt", "._a.torrent"):
+                (directory / file_name).touch()
+            (directory / "dir.torrent").mkdir()
+
+            # The invalid answer is asked again; the last empty answer finishes the source list.
+            answers = [str(directory), "9", "1,3", "magnet:?xt=urn:btih:abc", ""]
+            with patch("builtins.input", side_effect=answers), patch("builtins.print"):
+                sources = td.collect_interactive_sources()
+            self.assertEqual(
+                sources,
+                [str(directory / "a.torrent"), str(directory / "C.TORRENT"), "magnet:?xt=urn:btih:abc"],
+            )
+
+            args = td.build_parser().parse_args([name])
+            with patch("builtins.input", side_effect=["2"]), patch("builtins.print"):
+                self.assertEqual(td.resolve_sources(args), [str(directory / "b.torrent")])
+
+    def test_directory_without_selection_gives_no_source(self) -> None:
+        with tempfile.TemporaryDirectory() as name, patch("builtins.print"):
+            self.assertEqual(td.expand_source(name), [])
+            (Path(name) / "a.torrent").touch()
+            for answer in ([""], EOFError):
+                with self.subTest(answer=answer), patch("builtins.input", side_effect=answer):
+                    self.assertEqual(td.expand_source(name), [])
+
     def test_log_file_is_rotated(self) -> None:
         root = logging.getLogger()
         old_handlers, old_level = root.handlers[:], root.level
