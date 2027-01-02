@@ -6,7 +6,7 @@ A simple Python script for downloading torrents from a magnet link or a `.torren
 
 - Python 3.14.5
 - `aria2` 1.37+
-- `aria2p` library 0.12.1
+- `aria2p` library 0.13.0
 
 Installation:
 
@@ -53,13 +53,14 @@ The no-argument flow asks for the destination directory, one or more sources, an
 Additional options:
 
 - `--listen-port 6881` - BitTorrent client listen port
-- `--listen-port-end 6891` - end of the BitTorrent and DHT port range
+- `--listen-port-end 6891` - end of the BitTorrent and DHT port range; defaults to `--listen-port` + 10
 - `--rpc-port 0` - aria2 RPC port; defaults to a random free port
 - `--listen-address localhost` - RPC listen scope: `localhost` (default), `127.0.0.1`, or `0.0.0.0`
 - `--local-only` - shortcut for `--listen-address localhost`
 - `--public-rpc` - shortcut for `--listen-address 0.0.0.0`
 - `--timeout 120` - maximum time to wait for metadata
-- `--seed` - keeps the client in seeding mode after the download finishes
+- `--stall-timeout 600` - gives up on a download that receives no data for this many seconds (e.g. no peers) and moves on to the next source; partial data is kept and can be resumed; `0` waits forever
+- `--seed` - keeps the client in seeding mode after the download finishes; Ctrl+C stops seeding and moves on to the next source
 - `--allow-overwrite` - allows overwriting an existing destination file when there's no `*.aria2` file
 - `--interactive` - forces prompts for the source and additional options in the terminal
 - `--batch-file list.txt` - reads multiple sources from a text file, one per line
@@ -74,6 +75,10 @@ Example `list.txt` file:
 magnet:?xt=urn:btih:...
 /path/to/archive.torrent
 ```
+
+If one source fails, the script continues with the next one, prints a summary at the end, and exits with code 1.
+
+While downloading, a progress bar shows the percentage, size, speed, estimated time left (ETA), and peers. In a narrow terminal the less important fields are hidden so that the line does not wrap. When the output is not a terminal, the same data is printed without the bar.
 
 ## Notes
 
@@ -90,7 +95,7 @@ The `--listen-address` option only controls RPC exposure: `localhost` restricts 
 If you don't provide `--rpc-port`, the script automatically picks a random free RPC port on the host. An explicitly provided `--rpc-port` causes a hard failure on conflict.
 The overwrite confirmation is asked in both the no-argument flow and `--interactive` mode.
 
-While running, the script writes logs to the `torrent_downloader.log` file in the current directory, unless you provide a different path via `--log-file`.
+While running, the script writes logs to the `torrent_downloader.log` file in the current directory, unless you provide a different path via `--log-file`. Progress is logged every 30 seconds, and the file is rotated at 1 MB (3 old copies are kept). Magnet links are logged only as their info hash, because tracker URLs may contain a private passkey; torrent names and file paths are logged in full.
 
 ## Tests
 
