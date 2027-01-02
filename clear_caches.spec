@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for a single-file macOS command-line executable.
-# Build: python3 -m PyInstaller --clean clear_caches.spec
+# Build: ./build.sh
 
 import os
 

@@ -88,10 +88,13 @@ python3 clear_caches.py [OPTIONS]
 Build a single-file command-line executable with PyInstaller:
 
 ```bash
-python3 -m pip install pyinstaller
-python3 -m PyInstaller --clean clear_caches.spec
-./dist/clear_caches --dry-run
+./build.sh                # creates dist/clear_caches
+./run.command --dry-run   # starts it; you can also double-click the file in Finder
 ```
+
+`build.sh` uses its own virtual environment in `.build-venv/` and the options
+from `clear_caches.spec`. `run.command` accepts the same options as the script;
+without `--yes` it asks for confirmation before removing anything.
 
 The executable runs without a separately installed Python. A `targets.json`
 beside the executable and `~/.config/clear_caches/targets.json` are both

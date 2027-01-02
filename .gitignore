@@ -74,3 +74,4 @@ Thumbs.db
 # MacOSClearCache build artifacts
 dist/
 build/
+.build-venv/
