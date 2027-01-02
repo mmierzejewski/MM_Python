@@ -48,7 +48,7 @@ Horse/*.log
 Horse/knights_tour_*.txt
 
 # TRIANGLE exports
-TRIANGLE/*.png
+*.png
 
 # Logs (global)
 *.log

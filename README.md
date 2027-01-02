@@ -212,11 +212,10 @@ Error! Enter numbers (e.g. 1.5, 2, -3.14)
 ---
 
 **Author**: [@mmierzejewski](https://github.com/mmierzejewski)  
-**Project**: [MM_Python/TRIANGLE](https://github.com/mmierzejewski/MM_Python/tree/developer/TRIANGLE)
+**Project**: [MM_Python/TRIANGLE](https://github.com/mmierzejewski/MM_Python/tree/TRIANGLE)
 
 ## Tests
 
 ```bash
-cd TRIANGLE
 python -m pytest  # requires pytest
 ```
