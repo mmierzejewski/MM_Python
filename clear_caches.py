@@ -1579,9 +1579,18 @@ def main() -> int:
         help="Ask which categories to clean before anything is quit or removed.",
     )
     parser.add_argument(
-        "--no-kill-apps",
+        "--kill-apps",
         action="store_true",
-        help="Do not quit running applications before cleaning caches.",
+        default=False,
+        help="Ask running applications to quit before cleaning their caches.",
+    )
+    # Same destination as --kill-apps, so the last of the two flags wins.
+    parser.add_argument(
+        "--no-kill-apps",
+        dest="kill_apps",
+        action="store_false",
+        default=False,
+        help="Leave running applications open (default).",
     )
     parser.add_argument(
         "--no-log",
@@ -1687,7 +1696,7 @@ def main() -> int:
             cats_to_targets, plans = build_plan(selected_categories, verbose=False)
 
     apps_to_close = (
-        get_running_applications(selected_categories) if not args.no_kill_apps else []
+        get_running_applications(selected_categories) if args.kill_apps else []
     )
     if apps_to_close:
         print(f"\n[Running Applications to Quit ({len(apps_to_close)})]")

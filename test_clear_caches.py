@@ -446,7 +446,7 @@ class ClearCachesTests(unittest.TestCase):
             (cache / "data").write_text("x")
             targets = [clear_caches.Target(cache, "Browser", "browsers")]
             with patch("sys.argv", ["clear_caches.py", "--categories", "browsers",
-                                    "--interactive", "--dry-run", "--no-log"]), \
+                                    "--interactive", "--kill-apps", "--dry-run", "--no-log"]), \
                     patch.object(clear_caches, "get_all_targets", return_value=targets), \
                     patch.object(clear_caches, "confirm_category", return_value=False), \
                     patch.object(clear_caches, "get_running_applications", return_value=[]) as mock_apps, \
@@ -455,6 +455,23 @@ class ClearCachesTests(unittest.TestCase):
 
             mock_apps.assert_called_once_with(set())
             self.assertTrue((cache / "data").exists())
+
+    def test_apps_are_quit_only_with_kill_apps(self) -> None:
+        cases = (
+            ([], False),
+            (["--no-kill-apps"], False),
+            (["--kill-apps"], True),
+            (["--no-kill-apps", "--kill-apps"], True),
+            (["--kill-apps", "--no-kill-apps"], False),
+        )
+        for flags, expected in cases:
+            with self.subTest(flags=flags), \
+                    patch("sys.argv", ["clear_caches.py", "--dry-run", "--no-log", *flags]), \
+                    patch.object(clear_caches, "get_all_targets", return_value=[]), \
+                    patch.object(clear_caches, "get_running_applications", return_value=[]) as mock_apps, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                clear_caches.main()
+                self.assertEqual(mock_apps.called, expected)
 
     def test_inactive_category_targets_are_protected_inside_active_parent(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

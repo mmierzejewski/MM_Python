@@ -14,7 +14,8 @@ system reindexing.
   unless you opt in with `--all` or `--categories`.
 - **Dry-run mode** – preview exactly what would be removed before deleting
   anything.
-- **Quit running applications** – asks known target applications
+- **Quit running applications (opt-in)** – by default running applications are
+  left open. With `--kill-apps` the script asks known target applications
   (browsers, Slack, Spotify, Mail, Xcode, etc.) to quit, the same way the
   Quit menu item does, so cache files are unlocked and not immediately
   recreated. Only apps whose caches belong to a category being cleaned are
@@ -124,8 +125,8 @@ python3 clear_caches.py --all --exclude ios_backups
 # Remove stale leftovers and run Homebrew cleanup/autoremove (preview first)
 python3 clear_caches.py --categories stale maintenance --dry-run
 
-# Clean caches without closing running applications
-python3 clear_caches.py --no-kill-apps
+# Quit running applications first, for a more complete cleanup
+python3 clear_caches.py --kill-apps
 
 # Only remove items untouched for at least 30 days, moving them to Trash
 python3 clear_caches.py --older-than 30 --to-trash
@@ -154,7 +155,8 @@ python3 clear_caches.py --uninstall-schedule
 | `--older-than DAYS` | Only remove top-level items whose complete tree is older than `DAYS` (a non-negative number); newer or unverifiable trees are skipped. |
 | `--to-trash` | Move items to `~/.Trash` instead of permanently deleting them. |
 | `--interactive` | Ask which categories to clean before anything is quit or removed. |
-| `--no-kill-apps` | Do not quit running applications before cleaning caches. |
+| `--kill-apps` | Ask running applications to quit before cleaning their caches. |
+| `--no-kill-apps` | Leave running applications open (default). If both flags are given, the last one wins. |
 | `--no-log` | Do not write a JSON summary log. |
 | `--no-notify` | Do not send a macOS notification when done. |
 | `--install-schedule HH:MM` | Install a `launchd` agent to run this script daily at the given time. |
