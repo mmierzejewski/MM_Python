@@ -103,7 +103,6 @@ Python 3.8+
 ### Running
 
 ```bash
-cd PITAGORAS
 python Pitagoras.py
 ```
 
@@ -429,6 +428,5 @@ Free to use and modify.
 ## Tests
 
 ```bash
-cd PITAGORAS
 python -m pytest  # requires pytest
 ```

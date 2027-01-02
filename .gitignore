@@ -33,7 +33,7 @@ YT-DLP/cookies.txt
 YT-DLP/yt-dlp-downloader.log
 
 # PITAGORAS exports
-PITAGORAS/primes_*.txt
+primes_*.txt
 
 # PNA exports  
 PNA/primes_*.txt
