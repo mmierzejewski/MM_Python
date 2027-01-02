@@ -72,5 +72,5 @@ Thumbs.db
 *.backup
 
 # MacOSClearCache build artifacts
-MacOSClearCache/dist/
-MacOSClearCache/build/
+dist/
+build/
