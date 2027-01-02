@@ -52,6 +52,7 @@ The no-argument flow asks for the destination directory, one or more sources, an
 
 Additional options:
 
+- `-o`, `--output ~/WORK` - destination directory for downloaded data; defaults to `~/WORK` and is created if missing
 - `--listen-port 6881` - BitTorrent client listen port
 - `--listen-port-end 6891` - end of the BitTorrent and DHT port range; defaults to `--listen-port` + 10
 - `--rpc-port 0` - aria2 RPC port; defaults to a random free port
@@ -91,7 +92,7 @@ While downloading, a progress bar shows the percentage, size, speed, estimated t
 
 The build uses its own virtual environment in `.build-venv/`. Run `./build.sh` again after changing the script.
 
-`run.command` accepts the same options as the script, e.g. `./run.command /path/to/file.torrent`. Without arguments it starts the prompts, and the project directory is the default destination and the place for the log file. With arguments the current directory is used.
+`run.command` accepts the same options as the script, e.g. `./run.command /path/to/file.torrent`. Downloads go to `~/WORK` by default. Without arguments it starts the prompts and writes the log file to the project directory; with arguments the log file goes to the current directory.
 
 ## Notes
 

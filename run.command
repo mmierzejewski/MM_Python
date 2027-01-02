@@ -5,7 +5,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$SCRIPT_DIR/dist/torrent-downloader"
 
-# Without arguments (double-click) the project dir is the default output directory.
+# Without arguments (double-click) the log file goes to the project dir.
 # With arguments the current directory stays, so relative paths to .torrent files work.
 if [[ $# -eq 0 ]]; then
     cd "$SCRIPT_DIR"

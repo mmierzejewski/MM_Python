@@ -35,6 +35,7 @@ DEFAULT_PORT_SPAN = 10
 PROGRESS_LOG_INTERVAL = 30  # seconds between progress entries in the log file
 LOG_MAX_BYTES = 1_000_000
 LOG_BACKUP_COUNT = 3
+DEFAULT_OUTPUT_DIR = str(Path.home() / "WORK")
 
 
 class DownloadError(Exception):
@@ -53,8 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-o",
         "--output",
-        default=".",
-        help="Destination directory for downloaded data (default: current directory)",
+        default=DEFAULT_OUTPUT_DIR,
+        help="Destination directory for downloaded data (default: ~/WORK)",
     )
     parser.add_argument(
         "--listen-port",
@@ -193,9 +194,8 @@ def resolve_listen_ports(start: int, end: int | None) -> tuple[int, int]:
     return start, end
 
 
-def get_output_directory(default_output: str = ".") -> str:
-    current_dir = Path.cwd().resolve()
-    default_path = (current_dir / default_output).resolve()
+def get_output_directory(default_output: str = DEFAULT_OUTPUT_DIR) -> str:
+    default_path = Path(default_output).expanduser().resolve()
 
     print(f"Output directory [default: {default_path}]:")
     try:
@@ -251,7 +251,7 @@ def interactive_args(args: argparse.Namespace, full_interactive: bool = True) ->
     print("Torrent downloader interactive mode")
     logging.info("Started interactive mode")
 
-    if args.output == ".":
+    if args.output == DEFAULT_OUTPUT_DIR:
         args.output = get_output_directory(args.output)
 
     if not args.source and not args.batch_file:

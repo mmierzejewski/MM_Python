@@ -185,6 +185,12 @@ class TorrentDownloaderTests(unittest.TestCase):
         self.assertEqual(failed, [magnet])
         self.assertNotIn("PASSKEY", "\n".join(logs.output))
 
+    def test_default_output_is_work_in_home(self) -> None:
+        expected = str(Path.home() / "WORK")
+        self.assertEqual(td.build_parser().parse_args([]).output, expected)
+        with patch("builtins.input", return_value=""), patch("builtins.print"):
+            self.assertEqual(td.get_output_directory(), str(Path(expected).resolve()))
+
     def test_log_file_is_rotated(self) -> None:
         root = logging.getLogger()
         old_handlers, old_level = root.handlers[:], root.level
