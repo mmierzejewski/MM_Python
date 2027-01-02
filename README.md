@@ -68,7 +68,7 @@ Check whether a given number is prime.
 
 - After a non-empty result in modes 1 or 2, the program asks whether to save it (default: N)
 - With the segmented sieve the question is asked before generation, because the primes are written while they are generated; such a file has the count at the end (`Number found: ...`)
-- If confirmed, the file is saved to the PNA/ directory when running `PNA.py`
+- If confirmed, the file is saved to the directory containing `PNA.py`
 - Format: `primes_up_to_{limit}_{timestamp}.txt`
 - Content: Header + prime numbers (10 per line)
 
@@ -133,7 +133,6 @@ Python 3.10+
 ### Running
 
 ```bash
-cd PNA
 python PNA.py
 ```
 

@@ -36,8 +36,8 @@ YT-DLP/yt-dlp-downloader.log
 PITAGORAS/primes_*.txt
 
 # PNA exports  
-PNA/primes_*.txt
-PNA/*.log
+primes_*.txt
+*.log
 
 # Fibonacci exports
 Fibonacci/*.log
