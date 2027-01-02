@@ -43,7 +43,6 @@ F(n) = F(n-1) + F(n-2)
 ### Running the program
 
 ```bash
-cd Fibonacci
 python3 FibonacciUtils.py
 ```
 
@@ -471,6 +470,5 @@ Free to use and modify.
 ## Tests
 
 ```bash
-cd Fibonacci
 python -m pytest  # requires pytest
 ```

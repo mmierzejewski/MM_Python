@@ -40,8 +40,8 @@ PNA/primes_*.txt
 PNA/*.log
 
 # Fibonacci exports
-Fibonacci/*.log
-Fibonacci/fibonacci_*.txt
+*.log
+fibonacci_*.txt
 
 # Horse (Knight's Tour) exports
 Horse/*.log
