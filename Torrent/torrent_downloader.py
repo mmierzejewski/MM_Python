@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import logging.handlers
+import math
 import os
 import secrets
 import shutil
@@ -14,6 +16,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 try:
     import aria2p
@@ -24,6 +27,18 @@ except ImportError as e:  # pragma: no cover - depends on the environment
     print("   or", file=sys.stderr)
     print("   pip install aria2p", file=sys.stderr)
     sys.exit(1)
+
+
+MIN_PORT = 1024  # aria2 rejects BitTorrent ports below this value
+MAX_PORT = 65535
+DEFAULT_PORT_SPAN = 10
+PROGRESS_LOG_INTERVAL = 30  # seconds between progress entries in the log file
+LOG_MAX_BYTES = 1_000_000
+LOG_BACKUP_COUNT = 3
+
+
+class DownloadError(Exception):
+    """A single source failed; the remaining sources can still be processed."""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,8 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--listen-port-end",
         type=int,
-        default=6891,
-        help="End of the BitTorrent and DHT port range (default: 6891)",
+        default=None,
+        help="End of the BitTorrent and DHT port range (default: listen port + 10)",
     )
     parser.add_argument(
         "--rpc-port",
@@ -80,6 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=120,
         help="Maximum time to wait for metadata, in seconds (default: 120)",
+    )
+    parser.add_argument(
+        "--stall-timeout",
+        type=int,
+        default=600,
+        help="Give up on a download that receives no data for this many seconds; "
+        "0 waits forever (default: 600)",
     )
     parser.add_argument(
         "--seed",
@@ -117,7 +139,12 @@ def setup_logging(log_file: str) -> Path:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
         handlers=[
-            logging.FileHandler(log_path, encoding="utf-8"),
+            logging.handlers.RotatingFileHandler(
+                log_path,
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
+            ),
         ],
         force=True,
     )
@@ -125,12 +152,45 @@ def setup_logging(log_file: str) -> Path:
     return log_path
 
 
+def source_for_log(source: str) -> str:
+    """Reduce a magnet link to its info hash: tracker URLs may contain a private passkey."""
+    if not source.startswith("magnet:"):
+        return source
+    hashes = parse_qs(urlsplit(source).query).get("xt", [])
+    return f"magnet:?xt={hashes[0]}" if hashes else "magnet link without an info hash"
+
+
 def prompt_bool(message: str, default: bool = False) -> bool:
     suffix = "[Y/n]" if default else "[y/N]"
-    answer = input(f"{message} {suffix}: ").strip().lower()
+    try:
+        answer = input(f"{message} {suffix}: ").strip().lower()
+    except EOFError:
+        print()
+        return default
     if not answer:
         return default
     return answer in {"t", "tak", "y", "yes"}
+
+
+def prompt_int(message: str, default: int) -> int:
+    try:
+        answer = input(f"{message} [{default}]: ").strip()
+    except EOFError:
+        print()
+        return default
+    return int(answer) if answer else default
+
+
+def resolve_listen_ports(start: int, end: int | None) -> tuple[int, int]:
+    if end is None:
+        end = min(start + DEFAULT_PORT_SPAN, MAX_PORT)
+    if not MIN_PORT <= start <= MAX_PORT or not MIN_PORT <= end <= MAX_PORT:
+        print(f"Listen ports must be between {MIN_PORT} and {MAX_PORT}.", file=sys.stderr)
+        raise SystemExit(2)
+    if end < start:
+        print("--listen-port-end must be greater than or equal to --listen-port.", file=sys.stderr)
+        raise SystemExit(2)
+    return start, end
 
 
 def get_output_directory(default_output: str = ".") -> str:
@@ -204,14 +264,10 @@ def interactive_args(args: argparse.Namespace, full_interactive: bool = True) ->
         )
 
     if full_interactive and args.listen_port == 6881:
-        port = input("Listen port [6881]: ").strip()
-        if port:
-            args.listen_port = int(port)
+        args.listen_port = prompt_int("Listen port", args.listen_port)
 
     if full_interactive and args.timeout == 120:
-        timeout = input("Metadata timeout in seconds [120]: ").strip()
-        if timeout:
-            args.timeout = int(timeout)
+        args.timeout = prompt_int("Metadata timeout in seconds", args.timeout)
 
     if full_interactive and not args.seed:
         args.seed = prompt_bool("Keep seeding after the download finishes?", default=False)
@@ -281,36 +337,28 @@ def can_bind_tcp_port(bind_host: str, port: int) -> bool:
         return True
 
 
-def resolve_rpc_port(requested_port: int, listen_address: str, explicit_port: bool) -> int:
+def resolve_rpc_port(requested_port: int, listen_address: str) -> int:
     bind_host = "127.0.0.1" if listen_address in {"localhost", "127.0.0.1"} else "0.0.0.0"
 
-    if requested_port <= 0:
+    if requested_port == 0:
         random_port = find_free_port(bind_host)
         logging.info("Selected a random free RPC port: %d", random_port)
         print(f"Selected a random free RPC port: {random_port}", file=sys.stderr)
         return random_port
 
-    if can_bind_tcp_port(bind_host, requested_port):
-        return requested_port
+    if not MIN_PORT <= requested_port <= MAX_PORT:
+        print(f"--rpc-port must be 0 or between {MIN_PORT} and {MAX_PORT}.", file=sys.stderr)
+        raise SystemExit(2)
 
-    if explicit_port:
+    if not can_bind_tcp_port(bind_host, requested_port):
         print(
             f"RPC port {requested_port} is already in use. Choose another one via --rpc-port.",
             file=sys.stderr,
         )
         raise SystemExit(1)
 
-    fallback_port = find_free_port(bind_host)
-    logging.warning(
-        "Default RPC port %d is in use; using free port %d instead",
-        requested_port,
-        fallback_port,
-    )
-    print(
-        f"RPC port {requested_port} is in use. Using free port instead: {fallback_port}",
-        file=sys.stderr,
-    )
-    return fallback_port
+    return requested_port
+
 
 class Aria2Runtime:
     def __init__(
@@ -364,7 +412,13 @@ class Aria2Runtime:
             "--console-log-level=warn",
             "--bt-save-metadata=true",
         ]
-        subprocess.run(command, check=True, capture_output=True, text=True)
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as error:
+            details = (error.stderr or error.stdout or "").strip() or f"exit status {error.returncode}"
+            logging.error("Failed to start aria2c: %s", details)
+            print(f"Failed to start aria2c: {details}", file=sys.stderr)
+            raise SystemExit(1) from None
 
         self.client = aria2p.Client(host="http://localhost", port=self.rpc_port, secret=self.rpc_secret)
         self.api = aria2p.API(self.client)
@@ -423,9 +477,7 @@ def add_download(
 
     torrent_path = Path(source).expanduser().resolve()
     if not torrent_path.is_file():
-        logging.error("Torrent file not found: %s", torrent_path)
-        print(f"Torrent file not found: {torrent_path}", file=sys.stderr)
-        raise SystemExit(1)
+        raise DownloadError(f"Torrent file not found: {torrent_path}")
 
     logging.info("Adding torrent file: %s", torrent_path)
     return api.add_torrent(str(torrent_path), options=options)
@@ -438,9 +490,7 @@ def fail_download(download: aria2p.Download, message: str) -> None:
             error_message
             + " Use --allow-overwrite or delete the existing file before downloading again."
         )
-    logging.error("%s: %s", message, error_message)
-    print(f"{message}: {error_message}", file=sys.stderr)
-    raise SystemExit(1)
+    raise DownloadError(f"{message}: {error_message}")
 
 
 def wait_for_metadata(download: aria2p.Download, timeout: int) -> aria2p.Download:
@@ -458,9 +508,7 @@ def wait_for_metadata(download: aria2p.Download, timeout: int) -> aria2p.Downloa
             fail_download(current, "Failed to download torrent metadata")
         if time.monotonic() - started > timeout:
             current.remove(force=True, files=False)
-            logging.error("Timed out waiting for torrent metadata")
-            print("Timed out waiting for torrent metadata.", file=sys.stderr)
-            raise SystemExit(1)
+            raise DownloadError("Timed out waiting for torrent metadata.")
         print("Waiting for metadata...", end="\r", flush=True)
         time.sleep(1)
     return current
@@ -476,24 +524,80 @@ def format_size(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
-def print_progress(download: aria2p.Download) -> str:
-    progress = download.progress
-    download_rate = download.download_speed / 1000
-    upload_rate = download.upload_speed / 1000
-    peers = download.connections
-    total_done = format_size(download.completed_length)
-    total_wanted = format_size(download.total_length)
+def format_eta(remaining_bytes: int, speed: int) -> str:
+    if speed <= 0:
+        return "--:--"
+    minutes, seconds = divmod(math.ceil(remaining_bytes / speed), 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
 
-    line = (
-        f"{progress:6.2f}% | {total_done}/{total_wanted} | "
-        f"DL {download_rate:8.1f} kB/s | UL {upload_rate:8.1f} kB/s | peers {peers:3d}"
-    )
-    print(line, end="\r", flush=True)
+
+def render_bar(percent: float, width: int) -> str:
+    full, empty = "█", "░"
+    try:
+        (full + empty).encode(sys.stdout.encoding or "utf-8")
+    except UnicodeEncodeError:
+        full, empty = "#", "-"
+    filled = min(width, max(0, int(width * percent / 100)))
+    return f"[{full * filled}{empty * (width - filled)}]"
+
+
+def fit_progress_line(percent: float, fields: dict[str, str], columns: int) -> str:
+    """Add a bar and drop the least important fields until the line fits in one row."""
+    fields = dict(fields)
+    for dropped in (None, "peers", "upload", "size", "download", "eta"):
+        fields.pop(dropped, None)
+        text = " | ".join(fields.values())
+        for bar_width in (30, 20, 10):
+            line = f"{render_bar(percent, bar_width)} {text}"
+            if len(line) <= columns:
+                return line
+    return fields["percent"][:columns]
+
+
+def print_progress(download: aria2p.Download) -> str:
+    """Show the progress in the terminal and return the same data, without the bar, for the log."""
+    percent = download.progress
+    total = download.total_length
+    remaining = total - download.completed_length
+    fields = {
+        "percent": f"{percent:5.1f}%",
+        "size": f"{format_size(download.completed_length)}/{format_size(total)}",
+        "download": f"DL {format_size(download.download_speed):>11}/s",
+        "upload": f"UL {format_size(download.upload_speed):>11}/s",
+        "eta": f"ETA {format_eta(remaining, download.download_speed)}",
+        "peers": f"peers {download.connections}",
+    }
+    if total and remaining <= 0:
+        del fields["eta"]
+
+    line = " | ".join(fields.values())
+    if sys.stdout.isatty():
+        # The last column stays empty, because filling it makes some terminals wrap.
+        columns = max(shutil.get_terminal_size().columns - 1, 1)
+        print(fit_progress_line(percent, fields, columns).ljust(columns), end="\r", flush=True)
+    else:
+        print(line, end="\r", flush=True)
     return line
 
 
-def download(download_item: aria2p.Download, seed: bool) -> None:
-    last_logged_second = -1
+def is_waiting_for_data(download_item: aria2p.Download) -> bool:
+    """Return False when aria2 is receiving data, checking files, or already has everything."""
+    if download_item.download_speed > 0 or download_item.verify_integrity_pending:
+        return False
+    total = download_item.total_length
+    return not total or download_item.completed_length < total
+
+
+def download(download_item: aria2p.Download, seed: bool, stall_timeout: int = 0) -> None:
+    next_log = time.monotonic()
+    last_state: tuple[int, int] | None = None
+    last_activity = time.monotonic()
     while True:
         download_item.update()
         if download_item.has_failed or download_item.is_removed:
@@ -501,30 +605,43 @@ def download(download_item: aria2p.Download, seed: bool) -> None:
 
         if seed and download_item.seeder:
             logging.info("Seeding mode active")
-            print("\nSeeding mode active. Stop the program with Ctrl+C.")
+            print("\nSeeding mode active. Press Ctrl+C to stop seeding.")
             try:
                 while True:
                     download_item.update()
                     if download_item.has_failed or download_item.is_removed:
                         fail_download(download_item, "Seeding was interrupted")
                     line = print_progress(download_item)
-                    elapsed_second = int(time.monotonic())
-                    if elapsed_second != last_logged_second:
+                    if time.monotonic() >= next_log:
                         logging.info("Seeding: %s", line)
-                        last_logged_second = elapsed_second
+                        next_log = time.monotonic() + PROGRESS_LOG_INTERVAL
                     time.sleep(5)
             except KeyboardInterrupt:
                 logging.info("Seeding stopped by the user")
                 print("\nSeeding stopped.")
+                # A seeding torrent keeps occupying the only aria2 download slot,
+                # which would block the next source.
+                download_item.remove(force=True, files=False)
                 return
 
         line = print_progress(download_item)
-        elapsed_second = int(time.monotonic())
-        if elapsed_second != last_logged_second:
+        if time.monotonic() >= next_log:
             logging.info("Progress: %s", line)
-            last_logged_second = elapsed_second
+            next_log = time.monotonic() + PROGRESS_LOG_INTERVAL
         if download_item.is_complete:
             break
+
+        state = (download_item.completed_length, download_item.verified_length)
+        if state != last_state or not is_waiting_for_data(download_item):
+            last_state = state
+            last_activity = time.monotonic()
+        elif stall_timeout > 0 and time.monotonic() - last_activity >= stall_timeout:
+            # clean=False keeps the *.aria2 control file, so the download can be resumed later.
+            download_item.api.remove([download_item], force=True, files=False, clean=False)
+            raise DownloadError(
+                f"No data received for {stall_timeout} s, giving up. "
+                "Run the same command again to resume."
+            )
         time.sleep(1)
 
     final_line = print_progress(download_item)
@@ -537,10 +654,11 @@ def run_download(
     source: str,
     output_dir: Path,
     timeout: int,
+    stall_timeout: int,
     seed: bool,
     allow_overwrite: bool,
 ) -> None:
-    logging.info("Starting to handle source: %s", source)
+    logging.info("Starting to handle source: %s", source_for_log(source))
     download_item = add_download(api, source, output_dir, seed, allow_overwrite)
     download_item = wait_for_metadata(download_item, timeout)
 
@@ -548,16 +666,40 @@ def run_download(
     logging.info("Starting download: %s", name)
     print(f"Starting download: {name}")
     print(f"Destination directory: {output_dir}")
-    download(download_item, seed)
+    download(download_item, seed, stall_timeout)
+
+
+def run_all_downloads(
+    api: aria2p.API,
+    sources: list[str],
+    output_dir: Path,
+    timeout: int,
+    stall_timeout: int,
+    seed: bool,
+    allow_overwrite: bool,
+) -> list[str]:
+    """Process every source and return the ones that failed."""
+    failed: list[str] = []
+    for index, source in enumerate(sources, start=1):
+        if len(sources) > 1:
+            print(f"\n[{index}/{len(sources)}] Source: {source}")
+        try:
+            run_download(api, source, output_dir, timeout, stall_timeout, seed, allow_overwrite)
+        except (DownloadError, aria2p.ClientException) as error:
+            logging.error("Source failed: %s: %s", source_for_log(source), error)
+            print(f"\n{error}", file=sys.stderr)
+            failed.append(source)
+
+    if len(sources) > 1:
+        print(f"\nSummary: {len(sources) - len(failed)} succeeded, {len(failed)} failed.")
+        for source in failed:
+            print(f"   Failed: {source}")
+    return failed
 
 
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
-    explicit_rpc_port = any(
-        argument == "--rpc-port" or argument.startswith("--rpc-port=")
-        for argument in sys.argv[1:]
-    )
 
     if args.local_only and args.public_rpc:
         print("Cannot use --local-only and --public-rpc at the same time.", file=sys.stderr)
@@ -568,8 +710,8 @@ def main() -> None:
     if args.public_rpc:
         args.listen_address = "0.0.0.0"
 
-    if args.listen_port_end < args.listen_port:
-        print("--listen-port-end must be greater than or equal to --listen-port.", file=sys.stderr)
+    if args.stall_timeout < 0:
+        print("--stall-timeout must be 0 or greater.", file=sys.stderr)
         raise SystemExit(2)
 
     log_path = setup_logging(args.log_file)
@@ -589,11 +731,12 @@ def main() -> None:
             print(f"Invalid value in interactive mode: {error}", file=sys.stderr)
             raise SystemExit(2) from error
 
+    args.listen_port, args.listen_port_end = resolve_listen_ports(args.listen_port, args.listen_port_end)
     sources = resolve_sources(args)
 
     ensure_aria2()
 
-    args.rpc_port = resolve_rpc_port(args.rpc_port, args.listen_address, explicit_rpc_port)
+    args.rpc_port = resolve_rpc_port(args.rpc_port, args.listen_address)
 
     output_dir = Path(args.output).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -606,13 +749,18 @@ def main() -> None:
         args.listen_address,
         output_dir,
     )
-    api = runtime.start()
 
     try:
-        for index, source in enumerate(sources, start=1):
-            if len(sources) > 1:
-                print(f"\n[{index}/{len(sources)}] Source: {source}")
-            run_download(api, source, output_dir, args.timeout, args.seed, args.allow_overwrite)
+        api = runtime.start()
+        failed = run_all_downloads(
+            api,
+            sources,
+            output_dir,
+            args.timeout,
+            args.stall_timeout,
+            args.seed,
+            args.allow_overwrite,
+        )
     except KeyboardInterrupt:
         logging.info("Download interrupted by the user")
         print("\nDownload interrupted.")
@@ -622,6 +770,9 @@ def main() -> None:
         raise
     finally:
         runtime.close()
+
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
