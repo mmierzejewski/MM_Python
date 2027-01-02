@@ -286,7 +286,7 @@ class KnightsTour:
         """
         if filename is None:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            # Save in the directory where the script is located (Horse/)
+            # Save in the directory where the script is located
             script_dir = Path(__file__).parent
             filename = script_dir / f"knights_tour_{self.height}x{self.width}_{timestamp}.txt"
         

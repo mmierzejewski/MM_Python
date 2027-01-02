@@ -36,7 +36,6 @@ The Knight's Tour is a classic mathematical problem that involves finding a sequ
 ### Running the program
 
 ```bash
-cd Horse
 python3 Horse.py
 ```
 
@@ -505,6 +504,5 @@ Branch: developer
 ## 🧪 Tests
 
 ```bash
-cd Horse
 python -m pytest  # requires pytest
 ```

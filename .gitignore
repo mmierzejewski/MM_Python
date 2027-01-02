@@ -44,8 +44,8 @@ Fibonacci/*.log
 Fibonacci/fibonacci_*.txt
 
 # Horse (Knight's Tour) exports
-Horse/*.log
-Horse/knights_tour_*.txt
+*.log
+knights_tour_*.txt
 
 # TRIANGLE exports
 TRIANGLE/*.png
