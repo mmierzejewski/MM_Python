@@ -19,9 +19,9 @@ __pycache__/
 *.so
 
 # BMI Calculator
-BMI/*.log
-BMI/bmi_result_*.txt
-BMI/bmi_calculator.log
+*.log
+bmi_result_*.txt
+bmi_calculator.log
 
 # YT-DLP Downloads & Logs
 YT-DLP/*.log

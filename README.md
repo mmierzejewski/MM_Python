@@ -200,7 +200,6 @@ BMI is an **approximate indicator** and does not account for:
 ## 🧪 Tests
 
 ```bash
-cd BMI
 python -m pytest  # requires pytest
 ```
 

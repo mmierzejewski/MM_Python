@@ -11,4 +11,4 @@ target-version = "py310"
 select = ["F", "E9", "B", "W6", "PLE"]
 
 [tool.pytest.ini_options]
-testpaths = ["BMI"]
+testpaths = ["."]
