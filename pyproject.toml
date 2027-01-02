@@ -1,8 +1,7 @@
-# Repository-wide tool settings. The modules are independent scripts with
-# their own requirements.txt files; this file only configures linting and tests.
+# Lint and test settings for the Courses branch.
 #
-#   ruff check .        # lint every module
-#   python -m pytest    # run every module's tests from the repository root
+#   ruff check .        # lint
+#   python -m pytest    # run the tests from the repository root
 
 [tool.ruff]
 target-version = "py310"
@@ -13,15 +12,4 @@ extend-exclude = ["Courses/python-course-master"]
 select = ["F", "E9", "B", "W6", "PLE"]
 
 [tool.pytest.ini_options]
-testpaths = [
-    "BMI",
-    "Courses/BIKE",
-    "Fibonacci",
-    "Horse",
-    "MacOSClearCache",
-    "PITAGORAS",
-    "PNA",
-    "TRIANGLE",
-    "Torrent",
-    "YT-DLP/tests",
-]
+testpaths = ["Courses/BIKE"]
