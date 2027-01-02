@@ -100,6 +100,5 @@ While running, the script writes logs to the `torrent_downloader.log` file in th
 ## Tests
 
 ```bash
-cd Torrent
 python -m pytest  # requires pytest
 ```
